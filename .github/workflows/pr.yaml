@@ -41,9 +41,10 @@ jobs:
           # The workflow starts on every pull request, so that its checks
           # always report. Only changes to these paths need validation; they
           # used to be the `paths` filter of the trigger:
-          #   **/init/**  **/helm/**  **/module.yaml  **/*.go  **/go.mod
-          #   **/go.sum  **/Dockerfile  **/Makefile  **/VERSION
-          VALIDATED_PATHS='(^|/)(init|helm)/|(^|/)(module\.yaml|go\.mod|go\.sum|Dockerfile|Makefile|VERSION)$|\.go$'
+          #   .github/workflows/pr.yaml  **/init/**  **/helm/**
+          #   **/module.yaml  **/*.go  **/go.mod  **/go.sum  **/Dockerfile
+          #   **/Makefile  **/VERSION
+          VALIDATED_PATHS='^\.github/workflows/pr\.yaml$|(^|/)(init|helm)/|(^|/)(module\.yaml|go\.mod|go\.sum|Dockerfile|Makefile|VERSION)$|\.go$'
           if ! grep -qE "$VALIDATED_PATHS" <<< "$CHANGED_FILES"; then
             echo "No changed file needs validation."
             echo "modules=[]" >> "$GITHUB_OUTPUT"
