@@ -243,6 +243,39 @@ func BuildTracesAggregationQuery(params TracesRequestParams) map[string]interfac
 	return query
 }
 
+// BuildRootSpanTracesQuery finds which of traceIDs have a root span (parentSpanId == "") in
+// the window, emitted by any service.
+//
+// BuildTracesAggregationQuery scopes every span to the component, so a trace whose root
+// span belongs to another service (a tracing proxy or ingress in front of the workload)
+// shows no root there. This query tells that trace apart from one whose root fell outside
+// the window. It is deliberately not scoped to the component: the ids come from the scoped
+// query already, and it returns trace ids only, never span contents, so nothing outside
+// the caller's scope is shown.
+func BuildRootSpanTracesQuery(traceIDs []string, startTime, endTime string) map[string]interface{} {
+	return map[string]interface{}{
+		"size": 0,
+		"query": map[string]interface{}{
+			"bool": map[string]interface{}{
+				"filter": []map[string]interface{}{
+					{"terms": map[string]interface{}{"traceId": traceIDs}},
+					{"term": map[string]interface{}{"parentSpanId": ""}},
+					{"range": map[string]interface{}{"startTime": map[string]interface{}{"gte": startTime}}},
+					{"range": map[string]interface{}{"endTime": map[string]interface{}{"lte": endTime}}},
+				},
+			},
+		},
+		"aggs": map[string]interface{}{
+			"traces_with_root": map[string]interface{}{
+				"terms": map[string]interface{}{
+					"field": "traceId",
+					"size":  len(traceIDs),
+				},
+			},
+		},
+	}
+}
+
 // BuildSpanDetailsQuery builds a query for retrieving a specific span by traceId and spanId.
 func BuildSpanDetailsQuery(traceID string, spanID string) map[string]interface{} {
 	filterConditions := []map[string]interface{}{

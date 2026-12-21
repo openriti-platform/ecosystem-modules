@@ -499,3 +499,35 @@ func TestBuildTracesAggregationQuery_TraceCountFiltersRootSpans(t *testing.T) {
 		t.Error("expected distinct_traces to be a cardinality aggregation")
 	}
 }
+
+func TestBuildRootSpanTracesQuery(t *testing.T) {
+	ids := []string{"trace-a", "trace-b"}
+	query := BuildRootSpanTracesQuery(ids, "2025-06-01T00:00:00Z", "2025-06-02T00:00:00Z")
+
+	data, err := json.Marshal(query)
+	if err != nil {
+		t.Fatalf("failed to marshal query: %v", err)
+	}
+	body := string(data)
+
+	for _, want := range []string{
+		`"size":0`,
+		`{"terms":{"traceId":["trace-a","trace-b"]}}`,
+		`{"term":{"parentSpanId":""}}`,
+		`{"range":{"startTime":{"gte":"2025-06-01T00:00:00Z"}}}`,
+		`{"range":{"endTime":{"lte":"2025-06-02T00:00:00Z"}}}`,
+		`"traces_with_root":{"terms":{"field":"traceId","size":2}}`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected query to contain %s, got %s", want, body)
+		}
+	}
+
+	// The root may be another service's span, so the query must not be scoped to the
+	// component, environment, project or namespace, and it returns no span contents.
+	for _, unwanted := range []string{"resource.openriti.dev/", "top_hits", "_source"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("expected query not to contain %s, got %s", unwanted, body)
+		}
+	}
+}

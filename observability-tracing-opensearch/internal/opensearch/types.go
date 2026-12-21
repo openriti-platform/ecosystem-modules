@@ -37,6 +37,15 @@ type TracesAggregationResult struct {
 	} `json:"traces"`
 }
 
+// RootSpanTracesResult represents the parsed aggregation response of BuildRootSpanTracesQuery.
+type RootSpanTracesResult struct {
+	TracesWithRoot struct {
+		Buckets []struct {
+			Key string `json:"key"`
+		} `json:"buckets"`
+	} `json:"traces_with_root"`
+}
+
 // TraceBucket represents a single trace bucket from the terms aggregation.
 type TraceBucket struct {
 	Key            string             `json:"key"`
