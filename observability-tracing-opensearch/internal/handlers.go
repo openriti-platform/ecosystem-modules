@@ -6,8 +6,10 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -180,7 +182,7 @@ func (h *TracingHandler) queryTracesWithAggregation(ctx context.Context, params 
 		}, nil
 	}
 
-	externalRoots, err := h.tracesWithRootInWindow(ctx, aggResult.Traces.Buckets, params)
+	externalRoots, err := h.tracesWithExternalRoot(ctx, aggResult, params)
 	if err != nil {
 		h.logger.Error("Failed to look up root spans of other services", slog.Any("error", err))
 		return gen.QueryTraces500JSONResponse{
@@ -192,8 +194,7 @@ func (h *TracingHandler) queryTracesWithAggregation(ctx context.Context, params 
 	traces := bucketsToTraces(aggResult.Traces.Buckets, externalRoots)
 
 	// trace_count only counts traces whose root is the component's own, so add the ones
-	// listed here because their root is another service's. Such traces beyond this page
-	// are not counted.
+	// whose root is another service's.
 	totalCount := aggResult.TraceCount.DistinctTraces.Value + len(externalRoots)
 	if totalCount > maxLimit {
 		totalCount = maxLimit
@@ -243,31 +244,38 @@ func parseTracesAggregation(raw json.RawMessage) (*opensearch.TracesAggregationR
 	return &result, nil
 }
 
-// tracesWithRootInWindow returns the ids of the buckets' traces that have no root span among
-// the component's spans but do have one, from another service, within the window. It runs
-// a second query only when some bucket has no root of its own.
-func (h *TracingHandler) tracesWithRootInWindow(ctx context.Context, buckets []opensearch.TraceBucket, params opensearch.TracesRequestParams) (map[string]bool, error) {
+// tracesWithExternalRoot returns the ids of the traces that have no root span among the
+// component's spans but do have one, from another service, within the window. It covers every
+// such trace in the window (up to maxLimit), not only the page's, so the total doesn't depend
+// on the limit. It runs no query when every trace has a root of its own.
+func (h *TracingHandler) tracesWithExternalRoot(ctx context.Context, page *opensearch.TracesAggregationResult, params opensearch.TracesRequestParams) (map[string]bool, error) {
 	var rootless []string
-	for _, bucket := range buckets {
+	for _, bucket := range page.Traces.Buckets {
 		if !traceHasRootSpan(bucket) {
 			rootless = append(rootless, bucket.Key)
 		}
+	}
+
+	ownRoots := page.TraceCount.DistinctTraces.Value
+	pageIsFull := len(page.Traces.Buckets) >= params.Limit
+	if pageIsFull && ownRoots < maxLimit && page.AllTraces.Value > ownRoots {
+		inWindow, err := h.rootlessTraces(ctx, params)
+		if err != nil {
+			return nil, err
+		}
+		// Keep the page's own ids: the window's are cut at maxLimit.
+		rootless = append(rootless, inWindow...)
+		slices.Sort(rootless)
+		rootless = slices.Compact(rootless)
 	}
 	if len(rootless) == 0 {
 		return nil, nil
 	}
 
-	query := opensearch.BuildRootSpanTracesQuery(rootless, params.StartTime, params.EndTime)
-	response, err := h.client.SearchRaw(ctx, []string{tracesIndex}, query)
-	if err != nil {
+	var result opensearch.ExternalRootTracesResult
+	query := opensearch.BuildExternalRootTracesQuery(rootless, params)
+	if err := h.searchAggregations(ctx, query, &result); err != nil {
 		return nil, fmt.Errorf("failed to search root spans: %w", err)
-	}
-	if len(response.Aggregations) == 0 {
-		return nil, nil
-	}
-	var result opensearch.RootSpanTracesResult
-	if err := json.Unmarshal(response.Aggregations, &result); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal root span aggregation: %w", err)
 	}
 
 	found := make(map[string]bool, len(result.TracesWithRoot.Buckets))
@@ -275,6 +283,42 @@ func (h *TracingHandler) tracesWithRootInWindow(ctx context.Context, buckets []o
 		found[bucket.Key] = true
 	}
 	return found, nil
+}
+
+// rootlessTraces returns the ids of the traces in the window, up to maxLimit, that have no
+// root span among the component's spans.
+func (h *TracingHandler) rootlessTraces(ctx context.Context, params opensearch.TracesRequestParams) ([]string, error) {
+	var result opensearch.RootlessTracesResult
+	if err := h.searchAggregations(ctx, opensearch.BuildRootlessTracesQuery(params, maxLimit), &result); err != nil {
+		return nil, fmt.Errorf("failed to search traces without a root span: %w", err)
+	}
+	var ids []string
+	for _, bucket := range result.Traces.Buckets {
+		if bucket.OwnRoot.DocCount == 0 {
+			ids = append(ids, bucket.Key)
+		}
+	}
+	return ids, nil
+}
+
+// searchAggregations runs an aggregation query and decodes its aggregations into result. A
+// search that timed out is an error: OpenSearch answers it with 200 and whatever it found so
+// far, which would make a trace look like it has no root.
+func (h *TracingHandler) searchAggregations(ctx context.Context, query map[string]interface{}, result any) error {
+	response, err := h.client.SearchRaw(ctx, []string{tracesIndex}, query)
+	if err != nil {
+		return err
+	}
+	if response.TimedOut {
+		return errors.New("search timed out with partial results")
+	}
+	if len(response.Aggregations) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(response.Aggregations, result); err != nil {
+		return fmt.Errorf("failed to unmarshal aggregations: %w", err)
+	}
+	return nil
 }
 
 // bucketsToTraces converts buckets to trace entries. A trace whose root span is the

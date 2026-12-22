@@ -32,18 +32,34 @@ type TracesAggregationResult struct {
 			Value int `json:"value"`
 		} `json:"distinct_traces"`
 	} `json:"trace_count"`
+	// AllTraces counts the traces in scope whether or not they have a root span of their own.
+	AllTraces struct {
+		Value int `json:"value"`
+	} `json:"all_traces"`
 	Traces struct {
 		Buckets []TraceBucket `json:"buckets"`
 	} `json:"traces"`
 }
 
-// RootSpanTracesResult represents the parsed aggregation response of BuildRootSpanTracesQuery.
-type RootSpanTracesResult struct {
+// ExternalRootTracesResult represents the parsed aggregation response of BuildExternalRootTracesQuery.
+type ExternalRootTracesResult struct {
 	TracesWithRoot struct {
 		Buckets []struct {
 			Key string `json:"key"`
 		} `json:"buckets"`
 	} `json:"traces_with_root"`
+}
+
+// RootlessTracesResult represents the parsed aggregation response of BuildRootlessTracesQuery.
+type RootlessTracesResult struct {
+	Traces struct {
+		Buckets []struct {
+			Key     string `json:"key"`
+			OwnRoot struct {
+				DocCount int `json:"doc_count"`
+			} `json:"own_root"`
+		} `json:"buckets"`
+	} `json:"traces"`
 }
 
 // TraceBucket represents a single trace bucket from the terms aggregation.

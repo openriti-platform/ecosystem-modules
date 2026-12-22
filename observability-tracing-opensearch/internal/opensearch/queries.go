@@ -93,9 +93,8 @@ func BuildTracesQuery(params TracesRequestParams) map[string]interface{} {
 	return query
 }
 
-// BuildTracesAggregationQuery builds an aggregation query that groups spans by traceId,
-// so that the limit parameter controls the number of distinct traces returned.
-func BuildTracesAggregationQuery(params TracesRequestParams) map[string]interface{} {
+// tracesFilter is the window and scope a traces query selects spans by.
+func tracesFilter(params TracesRequestParams) []map[string]interface{} {
 	filterConditions := []map[string]interface{}{
 		{
 			"range": map[string]interface{}{
@@ -142,6 +141,12 @@ func BuildTracesAggregationQuery(params TracesRequestParams) map[string]interfac
 		})
 	}
 
+	return filterConditions
+}
+
+// BuildTracesAggregationQuery builds an aggregation query that groups spans by traceId,
+// so that the limit parameter controls the number of distinct traces returned.
+func BuildTracesAggregationQuery(params TracesRequestParams) map[string]interface{} {
 	sortOrder := params.SortOrder
 	if sortOrder == "" {
 		sortOrder = sortOrderDesc
@@ -151,10 +156,16 @@ func BuildTracesAggregationQuery(params TracesRequestParams) map[string]interfac
 		"size": 0,
 		"query": map[string]interface{}{
 			"bool": map[string]interface{}{
-				"filter": filterConditions,
+				"filter": tracesFilter(params),
 			},
 		},
 		"aggs": map[string]interface{}{
+			// Compared with trace_count, tells whether some traces have no root span in scope.
+			"all_traces": map[string]interface{}{
+				"cardinality": map[string]interface{}{
+					"field": "traceId",
+				},
+			},
 			// Count only traces with an in-window root span, matching what's returned.
 			"trace_count": map[string]interface{}{
 				"filter": map[string]interface{}{
@@ -243,16 +254,48 @@ func BuildTracesAggregationQuery(params TracesRequestParams) map[string]interfac
 	return query
 }
 
-// BuildRootSpanTracesQuery finds which of traceIDs have a root span (parentSpanId == "") in
-// the window, emitted by any service.
+// BuildRootlessTracesQuery lists up to size traces in scope with the number of root spans
+// each has there, those with none first. Unlike BuildTracesAggregationQuery it is not bound
+// by the request's limit, so the total can cover traces beyond the page.
+func BuildRootlessTracesQuery(params TracesRequestParams, size int) map[string]interface{} {
+	return map[string]interface{}{
+		"size": 0,
+		"query": map[string]interface{}{
+			"bool": map[string]interface{}{
+				"filter": tracesFilter(params),
+			},
+		},
+		"aggs": map[string]interface{}{
+			"traces": map[string]interface{}{
+				"terms": map[string]interface{}{
+					"field": "traceId",
+					"size":  size,
+					"order": map[string]interface{}{"own_root": "asc"},
+				},
+				"aggs": map[string]interface{}{
+					"own_root": map[string]interface{}{
+						"filter": map[string]interface{}{
+							"term": map[string]interface{}{"parentSpanId": ""},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+// BuildExternalRootTracesQuery finds which of traceIDs have a root span (parentSpanId == "")
+// in the window that is outside the params' scope.
 //
 // BuildTracesAggregationQuery scopes every span to the component, so a trace whose root
 // span belongs to another service (a tracing proxy or ingress in front of the workload)
 // shows no root there. This query tells that trace apart from one whose root fell outside
-// the window. It is deliberately not scoped to the component: the ids come from the scoped
-// query already, and it returns trace ids only, never span contents, so nothing outside
-// the caller's scope is shown.
-func BuildRootSpanTracesQuery(traceIDs []string, startTime, endTime string) map[string]interface{} {
+// the window. The ids come from the scoped query already, and it returns trace ids only,
+// never span contents, so nothing outside the caller's scope is shown.
+//
+// Roots in scope are excluded because trace_count has them: a trace whose spans are in
+// several indices can look root-less in a terms aggregation, which cuts each shard's buckets.
+func BuildExternalRootTracesQuery(traceIDs []string, params TracesRequestParams) map[string]interface{} {
 	return map[string]interface{}{
 		"size": 0,
 		"query": map[string]interface{}{
@@ -260,8 +303,11 @@ func BuildRootSpanTracesQuery(traceIDs []string, startTime, endTime string) map[
 				"filter": []map[string]interface{}{
 					{"terms": map[string]interface{}{"traceId": traceIDs}},
 					{"term": map[string]interface{}{"parentSpanId": ""}},
-					{"range": map[string]interface{}{"startTime": map[string]interface{}{"gte": startTime}}},
-					{"range": map[string]interface{}{"endTime": map[string]interface{}{"lte": endTime}}},
+					{"range": map[string]interface{}{"startTime": map[string]interface{}{"gte": params.StartTime}}},
+					{"range": map[string]interface{}{"endTime": map[string]interface{}{"lte": params.EndTime}}},
+				},
+				"must_not": []map[string]interface{}{
+					{"bool": map[string]interface{}{"filter": tracesFilter(params)}},
 				},
 			},
 		},

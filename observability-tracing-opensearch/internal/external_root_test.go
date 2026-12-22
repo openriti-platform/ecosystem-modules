@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,12 +18,16 @@ import (
 	"github.com/openriti-platform/ecosystem-modules/observability-tracing-opensearch/internal/opensearch"
 )
 
-// fakeOpenSearch answers the scoped traces aggregation with tracesAggs and the
-// root-span lookup with rootAggs (or rootStatus, if not 200), recording every request body.
+// fakeOpenSearch answers the scoped traces aggregation with tracesAggs, the window's
+// root-less traces query with rootlessAggs, and the root-span lookup with rootAggs (or
+// rootStatus, if not 200), recording every request body. A query whose body contains
+// timedOutQuery, if set, is answered as timed out.
 type fakeOpenSearch struct {
-	tracesAggs string
-	rootAggs   string
-	rootStatus int
+	tracesAggs    string
+	rootlessAggs  string
+	rootAggs      string
+	rootStatus    int
+	timedOutQuery string
 
 	mu     sync.Mutex
 	bodies []string
@@ -45,8 +50,11 @@ func (f *fakeOpenSearch) handler(t *testing.T) *TracingHandler {
 				return
 			}
 			aggs = f.rootAggs
+		} else if strings.Contains(body, "own_root") {
+			aggs = f.rootlessAggs
 		}
-		_, _ = io.WriteString(w, `{"took":3,"timed_out":false,"hits":{"total":{"value":0},"hits":[]},"aggregations":`+aggs+`}`)
+		timedOut := f.timedOutQuery != "" && strings.Contains(body, f.timedOutQuery)
+		_, _ = io.WriteString(w, `{"took":3,"timed_out":`+strconv.FormatBool(timedOut)+`,"hits":{"total":{"value":0},"hits":[]},"aggregations":`+aggs+`}`)
 	}))
 	t.Cleanup(srv.Close)
 	client, err := opensearch.NewClient(srv.URL, "reader", "pass", true, testLogger())
@@ -75,6 +83,21 @@ func bucketJSON(traceID, earliestName, rootName string) string {
 func tracesAggsJSON(count int, buckets ...string) string {
 	return `{"trace_count":{"doc_count":1,"distinct_traces":{"value":` + itoa(count) + `}},` +
 		`"traces":{"buckets":[` + strings.Join(buckets, ",") + `]}}`
+}
+
+// fullPageAggsJSON is tracesAggsJSON with the number of traces in scope, rooted or not.
+func fullPageAggsJSON(count, all int, buckets ...string) string {
+	return `{"all_traces":{"value":` + itoa(all) + `},` + strings.TrimPrefix(tracesAggsJSON(count, buckets...), "{")
+}
+
+// rootlessAggsJSON answers the window's root-less traces query: each trace id with its
+// number of root spans in scope.
+func rootlessAggsJSON(ownRoots map[string]int, traceIDs ...string) string {
+	buckets := make([]string, 0, len(traceIDs))
+	for _, id := range traceIDs {
+		buckets = append(buckets, `{"key":"`+id+`","doc_count":2,"own_root":{"doc_count":`+itoa(ownRoots[id])+`}}`)
+	}
+	return `{"traces":{"buckets":[` + strings.Join(buckets, ",") + `]}}`
 }
 
 func rootAggsJSON(traceIDs ...string) string {
@@ -209,6 +232,88 @@ func TestQueryTraces_RootLookupFailureIs500(t *testing.T) {
 	}
 	if _, is500 := resp.(gen.QueryTraces500JSONResponse); !is500 {
 		t.Errorf("expected a 500 response when the root lookup fails, got %T", resp)
+	}
+}
+
+// The page holds one of the window's three proxy-rooted traces; the total counts them all.
+func TestQueryTraces_TotalCountsExternalRootsBeyondThePage(t *testing.T) {
+	fake := &fakeOpenSearch{
+		tracesAggs: fullPageAggsJSON(1, 5, bucketJSON("proxy-1", "GET /echo", "")),
+		rootlessAggs: rootlessAggsJSON(map[string]int{"own-root": 1},
+			"proxy-1", "proxy-2", "proxy-3", "clipped", "own-root"),
+		rootAggs: rootAggsJSON("proxy-1", "proxy-2", "proxy-3"),
+	}
+	h := fake.handler(t)
+	params := queryParams()
+	params.Limit = 1
+
+	resp, err := h.queryTracesWithAggregation(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, isOK := resp.(gen.QueryTraces200JSONResponse)
+	if !isOK {
+		t.Fatalf("expected a 200 response, got %T", resp)
+	}
+	if len(*ok.Body.Traces) != 1 {
+		t.Errorf("expected the page to hold 1 trace, got %d", len(*ok.Body.Traces))
+	}
+	if *ok.Body.Total != 4 {
+		t.Errorf("expected total 4 (1 own root + 3 proxy roots), got %d", *ok.Body.Total)
+	}
+	if len(fake.bodies) != 3 {
+		t.Fatalf("expected 3 OpenSearch requests, got %d", len(fake.bodies))
+	}
+	if !strings.Contains(fake.bodies[2], `"traceId":["clipped","proxy-1","proxy-2","proxy-3"]`) {
+		t.Errorf("expected the root lookup to ask once about each root-less trace, got %s", fake.bodies[2])
+	}
+}
+
+func TestQueryTraces_FullPageWithOnlyOwnRootsRunsOneQuery(t *testing.T) {
+	fake := &fakeOpenSearch{tracesAggs: fullPageAggsJSON(5, 5, bucketJSON("t1", "GET /a", "GET /a"))}
+	h := fake.handler(t)
+	params := queryParams()
+	params.Limit = 1
+
+	resp, err := h.queryTracesWithAggregation(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := resp.(gen.QueryTraces200JSONResponse)
+	if *ok.Body.Total != 5 {
+		t.Errorf("expected total 5, got %d", *ok.Body.Total)
+	}
+	if len(fake.bodies) != 1 {
+		t.Errorf("expected a single OpenSearch request, got %d", len(fake.bodies))
+	}
+}
+
+// OpenSearch answers a search that timed out with 200 and partial results, which would
+// silently drop traces or lower the total.
+func TestQueryTraces_TimedOutLookupIs500(t *testing.T) {
+	for name, query := range map[string]string{
+		"root lookup":      "traces_with_root",
+		"root-less traces": "own_root",
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeOpenSearch{
+				tracesAggs:    fullPageAggsJSON(0, 2, bucketJSON("proxy-1", "GET /echo", "")),
+				rootlessAggs:  rootlessAggsJSON(nil, "proxy-1"),
+				rootAggs:      rootAggsJSON(),
+				timedOutQuery: query,
+			}
+			h := fake.handler(t)
+			params := queryParams()
+			params.Limit = 1
+
+			resp, err := h.queryTracesWithAggregation(context.Background(), params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, is500 := resp.(gen.QueryTraces500JSONResponse); !is500 {
+				t.Errorf("expected a 500 response, got %T", resp)
+			}
+		})
 	}
 }
 
