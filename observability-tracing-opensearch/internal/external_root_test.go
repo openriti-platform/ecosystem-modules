@@ -21,13 +21,16 @@ import (
 // fakeOpenSearch answers the scoped traces aggregation with tracesAggs, the window's
 // root-less traces query with rootlessAggs, and the root-span lookup with rootAggs (or
 // rootStatus, if not 200), recording every request body. A query whose body contains
-// timedOutQuery, if set, is answered as timed out.
+// timedOutQuery, if set, is answered as timed out, and one containing failedShardQuery as
+// failed on one shard.
 type fakeOpenSearch struct {
 	tracesAggs    string
 	rootlessAggs  string
 	rootAggs      string
 	rootStatus    int
 	timedOutQuery string
+
+	failedShardQuery string
 
 	mu     sync.Mutex
 	bodies []string
@@ -54,7 +57,12 @@ func (f *fakeOpenSearch) handler(t *testing.T) *TracingHandler {
 			aggs = f.rootlessAggs
 		}
 		timedOut := f.timedOutQuery != "" && strings.Contains(body, f.timedOutQuery)
-		_, _ = io.WriteString(w, `{"took":3,"timed_out":`+strconv.FormatBool(timedOut)+`,"hits":{"total":{"value":0},"hits":[]},"aggregations":`+aggs+`}`)
+		failedShards := 0
+		if f.failedShardQuery != "" && strings.Contains(body, f.failedShardQuery) {
+			failedShards = 1
+		}
+		_, _ = io.WriteString(w, `{"took":3,"timed_out":`+strconv.FormatBool(timedOut)+
+			`,"_shards":{"total":3,"failed":`+itoa(failedShards)+`},"hits":{"total":{"value":0},"hits":[]},"aggregations":`+aggs+`}`)
 	}))
 	t.Cleanup(srv.Close)
 	client, err := opensearch.NewClient(srv.URL, "reader", "pass", true, testLogger())
@@ -288,19 +296,49 @@ func TestQueryTraces_FullPageWithOnlyOwnRootsRunsOneQuery(t *testing.T) {
 	}
 }
 
-// OpenSearch answers a search that timed out with 200 and partial results, which would
-// silently drop traces or lower the total.
-func TestQueryTraces_TimedOutLookupIs500(t *testing.T) {
-	for name, query := range map[string]string{
-		"root lookup":      "traces_with_root",
-		"root-less traces": "own_root",
+// The page's aggregation can miss a root of the component's own that is in another index than
+// the trace's other spans. The trace is listed with that root, and not counted twice.
+func TestQueryTraces_FillsInOwnRootThePageMissed(t *testing.T) {
+	fake := &fakeOpenSearch{
+		tracesAggs: tracesAggsJSON(1, bucketJSON("split", "query db", "")),
+		rootAggs: `{"traces_with_root":{"buckets":[{"key":"split","doc_count":1,"scoped_root":{"doc_count":1,` +
+			`"hit":{"hits":{"hits":[{"_source":{"spanId":"root-split","name":"GET /echo","kind":"SERVER"}}]}}}}]}}`,
+	}
+	h := fake.handler(t)
+
+	resp, err := h.queryTracesWithAggregation(context.Background(), queryParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, isOK := resp.(gen.QueryTraces200JSONResponse)
+	if !isOK {
+		t.Fatalf("expected a 200 response, got %T", resp)
+	}
+	if len(*ok.Body.Traces) != 1 || *ok.Body.Total != 1 {
+		t.Fatalf("expected 1 trace and total 1, got %d and %d", len(*ok.Body.Traces), *ok.Body.Total)
+	}
+	trace := (*ok.Body.Traces)[0]
+	if trace.RootSpanId == nil || *trace.RootSpanId != "root-split" || *trace.TraceName != "GET /echo" {
+		t.Errorf("expected the trace listed with its own root, got %+v", trace)
+	}
+}
+
+// OpenSearch answers a search that timed out or failed on some shards with 200 and partial
+// results, which would silently drop traces or lower the total.
+func TestQueryTraces_PartialLookupIs500(t *testing.T) {
+	for name, partial := range map[string]struct{ timedOutQuery, failedShardQuery string }{
+		"root lookup timed out":           {timedOutQuery: "traces_with_root"},
+		"root-less traces timed out":      {timedOutQuery: "own_root"},
+		"root lookup failed on a shard":   {failedShardQuery: "traces_with_root"},
+		"root-less traces failed a shard": {failedShardQuery: "own_root"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := &fakeOpenSearch{
-				tracesAggs:    fullPageAggsJSON(0, 2, bucketJSON("proxy-1", "GET /echo", "")),
-				rootlessAggs:  rootlessAggsJSON(nil, "proxy-1"),
-				rootAggs:      rootAggsJSON(),
-				timedOutQuery: query,
+				tracesAggs:       fullPageAggsJSON(0, 2, bucketJSON("proxy-1", "GET /echo", "")),
+				rootlessAggs:     rootlessAggsJSON(nil, "proxy-1"),
+				rootAggs:         rootAggsJSON(),
+				timedOutQuery:    partial.timedOutQuery,
+				failedShardQuery: partial.failedShardQuery,
 			}
 			h := fake.handler(t)
 			params := queryParams()

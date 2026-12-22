@@ -23,6 +23,9 @@ type SearchResponse struct {
 	Aggregations json.RawMessage `json:"aggregations,omitempty"`
 	Took         int             `json:"took"`
 	TimedOut     bool            `json:"timed_out"`
+	Shards       struct {
+		Failed int `json:"failed"`
+	} `json:"_shards"`
 }
 
 // TracesAggregationResult represents the parsed aggregation response for traces queries.
@@ -41,11 +44,13 @@ type TracesAggregationResult struct {
 	} `json:"traces"`
 }
 
-// ExternalRootTracesResult represents the parsed aggregation response of BuildExternalRootTracesQuery.
-type ExternalRootTracesResult struct {
+// RootTracesResult represents the parsed aggregation response of BuildRootTracesQuery.
+type RootTracesResult struct {
 	TracesWithRoot struct {
 		Buckets []struct {
 			Key string `json:"key"`
+			// ScopedRoot is the root span if it is in scope, and empty if it is another service's.
+			ScopedRoot AggFilteredTopHits `json:"scoped_root"`
 		} `json:"buckets"`
 	} `json:"traces_with_root"`
 }

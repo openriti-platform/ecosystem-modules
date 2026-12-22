@@ -245,9 +245,11 @@ func parseTracesAggregation(raw json.RawMessage) (*opensearch.TracesAggregationR
 }
 
 // tracesWithExternalRoot returns the ids of the traces that have no root span among the
-// component's spans but do have one, from another service, within the window. It covers every
-// such trace in the window (up to maxLimit), not only the page's, so the total doesn't depend
-// on the limit. It runs no query when every trace has a root of its own.
+// component's spans but do have one, from another service, within the window. It covers the
+// window's first maxLimit root-less traces, not only the page's, so up to that many the total
+// doesn't depend on the limit. It runs no query when every trace has a root of its own.
+//
+// A page bucket whose own root the page's aggregation missed gets that root filled in.
 func (h *TracingHandler) tracesWithExternalRoot(ctx context.Context, page *opensearch.TracesAggregationResult, params opensearch.TracesRequestParams) (map[string]bool, error) {
 	var rootless []string
 	for _, bucket := range page.Traces.Buckets {
@@ -272,17 +274,28 @@ func (h *TracingHandler) tracesWithExternalRoot(ctx context.Context, page *opens
 		return nil, nil
 	}
 
-	var result opensearch.ExternalRootTracesResult
-	query := opensearch.BuildExternalRootTracesQuery(rootless, params)
+	var result opensearch.RootTracesResult
+	query := opensearch.BuildRootTracesQuery(rootless, params)
 	if err := h.searchAggregations(ctx, query, &result); err != nil {
 		return nil, fmt.Errorf("failed to search root spans: %w", err)
 	}
 
-	found := make(map[string]bool, len(result.TracesWithRoot.Buckets))
+	external := make(map[string]bool, len(result.TracesWithRoot.Buckets))
+	scoped := make(map[string]opensearch.AggFilteredTopHits)
 	for _, bucket := range result.TracesWithRoot.Buckets {
-		found[bucket.Key] = true
+		if bucket.ScopedRoot.DocCount > 0 {
+			scoped[bucket.Key] = bucket.ScopedRoot
+		} else {
+			external[bucket.Key] = true
+		}
 	}
-	return found, nil
+	for i := range page.Traces.Buckets {
+		bucket := &page.Traces.Buckets[i]
+		if root, ok := scoped[bucket.Key]; ok && !traceHasRootSpan(*bucket) {
+			bucket.RootSpan = root
+		}
+	}
+	return external, nil
 }
 
 // rootlessTraces returns the ids of the traces in the window, up to maxLimit, that have no
@@ -302,8 +315,8 @@ func (h *TracingHandler) rootlessTraces(ctx context.Context, params opensearch.T
 }
 
 // searchAggregations runs an aggregation query and decodes its aggregations into result. A
-// search that timed out is an error: OpenSearch answers it with 200 and whatever it found so
-// far, which would make a trace look like it has no root.
+// search that timed out or failed on some shards is an error: OpenSearch answers it with 200
+// and whatever it found, which would make a trace look like it has no root.
 func (h *TracingHandler) searchAggregations(ctx context.Context, query map[string]interface{}, result any) error {
 	response, err := h.client.SearchRaw(ctx, []string{tracesIndex}, query)
 	if err != nil {
@@ -311,6 +324,9 @@ func (h *TracingHandler) searchAggregations(ctx context.Context, query map[strin
 	}
 	if response.TimedOut {
 		return errors.New("search timed out with partial results")
+	}
+	if response.Shards.Failed > 0 {
+		return fmt.Errorf("search failed on %d shards", response.Shards.Failed)
 	}
 	if len(response.Aggregations) == 0 {
 		return nil

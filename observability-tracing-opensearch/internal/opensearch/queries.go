@@ -256,7 +256,8 @@ func BuildTracesAggregationQuery(params TracesRequestParams) map[string]interfac
 
 // BuildRootlessTracesQuery lists up to size traces in scope with the number of root spans
 // each has there, those with none first. Unlike BuildTracesAggregationQuery it is not bound
-// by the request's limit, so the total can cover traces beyond the page.
+// by the request's limit, so the total can cover traces beyond the page. The size bounds the
+// cost: a component whose callers export no spans has only root-less traces.
 func BuildRootlessTracesQuery(params TracesRequestParams, size int) map[string]interface{} {
 	return map[string]interface{}{
 		"size": 0,
@@ -284,18 +285,18 @@ func BuildRootlessTracesQuery(params TracesRequestParams, size int) map[string]i
 	}
 }
 
-// BuildExternalRootTracesQuery finds which of traceIDs have a root span (parentSpanId == "")
-// in the window that is outside the params' scope.
+// BuildRootTracesQuery finds which of traceIDs have a root span (parentSpanId == "") in the
+// window, emitted by any service, and returns that span only if it is in the params' scope.
 //
 // BuildTracesAggregationQuery scopes every span to the component, so a trace whose root
 // span belongs to another service (a tracing proxy or ingress in front of the workload)
 // shows no root there. This query tells that trace apart from one whose root fell outside
-// the window. The ids come from the scoped query already, and it returns trace ids only,
-// never span contents, so nothing outside the caller's scope is shown.
+// the window. The ids come from the scoped query already, and a root outside the scope is
+// reported by its trace id only, so none of its contents are shown.
 //
-// Roots in scope are excluded because trace_count has them: a trace whose spans are in
-// several indices can look root-less in a terms aggregation, which cuts each shard's buckets.
-func BuildExternalRootTracesQuery(traceIDs []string, params TracesRequestParams) map[string]interface{} {
+// A root in scope is possible here: a trace whose spans are in several indices can look
+// root-less in a terms aggregation, which cuts each shard's buckets.
+func BuildRootTracesQuery(traceIDs []string, params TracesRequestParams) map[string]interface{} {
 	return map[string]interface{}{
 		"size": 0,
 		"query": map[string]interface{}{
@@ -306,9 +307,6 @@ func BuildExternalRootTracesQuery(traceIDs []string, params TracesRequestParams)
 					{"range": map[string]interface{}{"startTime": map[string]interface{}{"gte": params.StartTime}}},
 					{"range": map[string]interface{}{"endTime": map[string]interface{}{"lte": params.EndTime}}},
 				},
-				"must_not": []map[string]interface{}{
-					{"bool": map[string]interface{}{"filter": tracesFilter(params)}},
-				},
 			},
 		},
 		"aggs": map[string]interface{}{
@@ -316,6 +314,21 @@ func BuildExternalRootTracesQuery(traceIDs []string, params TracesRequestParams)
 				"terms": map[string]interface{}{
 					"field": "traceId",
 					"size":  len(traceIDs),
+				},
+				"aggs": map[string]interface{}{
+					"scoped_root": map[string]interface{}{
+						"filter": map[string]interface{}{
+							"bool": map[string]interface{}{"filter": tracesFilter(params)},
+						},
+						"aggs": map[string]interface{}{
+							"hit": map[string]interface{}{
+								"top_hits": map[string]interface{}{
+									"size":    1,
+									"_source": []string{"spanId", "name", "startTime", "kind"},
+								},
+							},
+						},
+					},
 				},
 			},
 		},

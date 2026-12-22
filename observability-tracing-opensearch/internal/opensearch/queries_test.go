@@ -500,7 +500,7 @@ func TestBuildTracesAggregationQuery_TraceCountFiltersRootSpans(t *testing.T) {
 	}
 }
 
-func TestBuildExternalRootTracesQuery(t *testing.T) {
+func TestBuildRootTracesQuery(t *testing.T) {
 	ids := []string{"trace-a", "trace-b"}
 	params := TracesRequestParams{
 		StartTime:     "2025-06-01T00:00:00Z",
@@ -508,7 +508,7 @@ func TestBuildExternalRootTracesQuery(t *testing.T) {
 		Namespace:     "default",
 		ComponentUIDs: []string{"comp-1"},
 	}
-	query := BuildExternalRootTracesQuery(ids, params)
+	query := BuildRootTracesQuery(ids, params)
 
 	data, err := json.Marshal(query)
 	if err != nil {
@@ -522,35 +522,32 @@ func TestBuildExternalRootTracesQuery(t *testing.T) {
 		`{"term":{"parentSpanId":""}}`,
 		`{"range":{"startTime":{"gte":"2025-06-01T00:00:00Z"}}}`,
 		`{"range":{"endTime":{"lte":"2025-06-02T00:00:00Z"}}}`,
-		`"traces_with_root":{"terms":{"field":"traceId","size":2}}`,
+		`"terms":{"field":"traceId","size":2}`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected query to contain %s, got %s", want, body)
 		}
 	}
 
-	// The scope may only exclude roots, never require one: the root is another service's.
-	boolQuery := query["query"].(map[string]interface{})["bool"].(map[string]interface{})
-	filter, err := json.Marshal(boolQuery["filter"])
+	// The root may be another service's, so the query itself must not be scoped.
+	unscoped, err := json.Marshal(query["query"])
 	if err != nil {
-		t.Fatalf("failed to marshal filter: %v", err)
+		t.Fatalf("failed to marshal query: %v", err)
 	}
-	if strings.Contains(string(filter), "resource.openriti.dev/") {
-		t.Errorf("expected the filter not to be scoped, got %s", filter)
+	if strings.Contains(string(unscoped), "resource.openriti.dev/") {
+		t.Errorf("expected the query not to be scoped, got %s", unscoped)
 	}
+
+	// Span contents are only returned under the scope filter.
 	scope, err := json.Marshal(tracesFilter(params))
 	if err != nil {
 		t.Fatalf("failed to marshal scope: %v", err)
 	}
-	if want := `"must_not":[{"bool":{"filter":` + string(scope) + `}}]`; !strings.Contains(body, want) {
-		t.Errorf("expected query to exclude roots in scope with %s, got %s", want, body)
+	if want := `"filter":{"bool":{"filter":` + string(scope) + `}}}`; !strings.Contains(body, want) {
+		t.Errorf("expected scoped_root to be filtered by the scope with %s, got %s", want, body)
 	}
-
-	// It returns no span contents.
-	for _, unwanted := range []string{"top_hits", "_source"} {
-		if strings.Contains(body, unwanted) {
-			t.Errorf("expected query not to contain %s, got %s", unwanted, body)
-		}
+	if n := strings.Count(body, "top_hits"); n != 1 {
+		t.Errorf("expected top_hits only in scoped_root, got %d in %s", n, body)
 	}
 }
 
