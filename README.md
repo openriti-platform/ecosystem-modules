@@ -26,6 +26,8 @@ To cut a release, edit `<module>/VERSION` to the new semver value (e.g. `0.2.1`)
 - `<chart>:<VERSION>` with `appVersion=<VERSION>`.
 - A git tag `<module>-<VERSION>` on the release commit.
 
+If that run fails before the tag is created, run the **Build Images and Release Charts** workflow manually on `main` and list the modules in `release_modules`. It releases each one at its current `VERSION` and skips versions that are already tagged.
+
 Alongside any release, every merge to `main` that touches a file under `<module>/` also republishes development tags so consumers can pull the tip of `main`:
 
 - `ghcr.io/openchoreo/<image>:latest-dev` and `ghcr.io/openchoreo/<image>:<short-sha>` (8-character commit SHA) for each image.

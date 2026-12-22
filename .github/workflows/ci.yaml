@@ -11,6 +11,11 @@ on:
     paths:
       - "*/**"
   workflow_dispatch:
+    inputs:
+      release_modules:
+        description: 'Space-separated modules to release at their current VERSION, skipping versions already tagged. Leave empty to publish dev artifacts for every module.'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -27,8 +32,38 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Validate modules to release
+        if: ${{ inputs.release_modules != '' }}
+        env:
+          REF: ${{ github.ref }}
+          RELEASE_MODULES: ${{ inputs.release_modules }}
+        run: |
+          set -euo pipefail
+
+          case "$REF" in
+            refs/heads/main | refs/heads/release-*) ;;
+            *)
+              echo "::error::Modules can only be released from main or a release-* branch (got '${REF}')"
+              exit 1
+              ;;
+          esac
+
+          if [ -z "${RELEASE_MODULES// /}" ]; then
+            echo "::error::release_modules has no module names"
+            exit 1
+          fi
+
+          for module in $RELEASE_MODULES; do
+            if [[ ! "$module" =~ ^[a-z0-9-]+$ ]] || [ ! -f "${module}/VERSION" ] || [ ! -f "${module}/helm/Chart.yaml" ]; then
+              echo "::error::'${module}' is not a module with a VERSION file and a Helm chart"
+              exit 1
+            fi
+          done
+
       - name: Detect changed modules with unit tests
         id: detect
+        env:
+          RELEASE_MODULES: ${{ inputs.release_modules }}
         run: |
           set -euo pipefail
 
@@ -37,7 +72,9 @@ jobs:
 
           # Determine changed files
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            CHANGED_FILES=$(git ls-files)
+            # Every module, or only the ones in RELEASE_MODULES when set
+            read -ra MODULE_PATHS <<< "$RELEASE_MODULES"
+            CHANGED_FILES=$(git ls-files -- "${MODULE_PATHS[@]}")
           elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             CHANGED_FILES=$(git diff --name-only "$BEFORE_SHA" HEAD)
           else
@@ -160,6 +197,7 @@ jobs:
       - name: Build images and release charts
         env:
           REF_NAME: ${{ github.ref_name }}
+          RELEASE_MODULES: ${{ inputs.release_modules }}
         run: |
           set -euo pipefail
 
@@ -177,7 +215,9 @@ jobs:
 
           # Determine changed files
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            CHANGED_FILES=$(git ls-files)
+            # Every module, or only the ones in RELEASE_MODULES when set
+            read -ra MODULE_PATHS <<< "$RELEASE_MODULES"
+            CHANGED_FILES=$(git ls-files -- "${MODULE_PATHS[@]}")
           elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             CHANGED_FILES=$(git diff --name-only "$BEFORE_SHA" HEAD)
           else
@@ -188,6 +228,22 @@ jobs:
           echo "$CHANGED_FILES"
           echo "GIT_SHA_SHORT=${GIT_SHA_SHORT}"
           echo ""
+
+          # Retried because GHCR can report a chart it has just accepted as "not found" while tagging it
+          push_chart() {
+            local attempt
+            for attempt in 1 2 3 4 5; do
+              if helm push "$1" "oci://ghcr.io/${REPO_OWNER}/helm-charts"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 5 ]; then
+                echo "Push attempt ${attempt}/5 failed; retrying in $((attempt * 10))s..."
+                sleep $((attempt * 10))
+              fi
+            done
+            echo "::error::Failed to push $1 after 5 attempts"
+            return 1
+          }
 
           for module_dir in */; do
             module="${module_dir%/}"
@@ -221,9 +277,8 @@ jobs:
               fi
             fi
 
-            # workflow_dispatch: force dev publish only, never a formal release
-            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-              MODULE_CHANGED=true
+            # workflow_dispatch: publish dev artifacts only, unless RELEASE_MODULES is set
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -z "$RELEASE_MODULES" ]; then
               SHOULD_RELEASE=false
             fi
 
@@ -300,7 +355,7 @@ jobs:
                   --app-version "${target_app_version}" \
                   -d .packages
                 echo "Pushing ${chart_name}:${target_version} to ghcr.io/${REPO_OWNER}/helm-charts..."
-                helm push ".packages/${chart_name}-${target_version}.tgz" "oci://ghcr.io/${REPO_OWNER}/helm-charts"
+                push_chart ".packages/${chart_name}-${target_version}.tgz"
               }
 
               if [ "$DEV_PUBLISH" = "true" ]; then
