@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	go.opentelemetry.io/collector/component v1.73.0
-	go.opentelemetry.io/collector/consumer v1.72.0
+	go.opentelemetry.io/collector/consumer v1.73.0
 	go.opentelemetry.io/collector/pdata v1.73.0
 	go.opentelemetry.io/collector/processor v1.72.0
 	go.uber.org/zap v1.28.0

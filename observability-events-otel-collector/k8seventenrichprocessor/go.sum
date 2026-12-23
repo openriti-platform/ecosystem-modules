@@ -82,8 +82,8 @@ go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9A
 go.opentelemetry.io/auto/sdk v1.2.2/go.mod h1:Ca3X8ec6gdTYjAirla//dnp05ECtQPfN4Ut74OJLVsQ=
 go.opentelemetry.io/collector/component v1.73.0 h1:agYdiZHiuxgYUHXQuNdJ+IrkZgDwGy4JiX1ocbCzwvU=
 go.opentelemetry.io/collector/component v1.73.0/go.mod h1:AAShF506LYG52HfeXj4hYBgAYg4HSqaACce+SMhp0Qw=
-go.opentelemetry.io/collector/consumer v1.72.0 h1:ZveAZqLNQmX31dupyvHDbU2l39yL+Wrx57mNsv4pLuM=
-go.opentelemetry.io/collector/consumer v1.72.0/go.mod h1:s3rqgdlCzp1C/R6kdIhYkbHQFrhLJzlnnewfaPQVEN8=
+go.opentelemetry.io/collector/consumer v1.73.0 h1:EuChi/z5CHtS8JL1WhHip674AeCQptGvxhMjfj8CNgc=
+go.opentelemetry.io/collector/consumer v1.73.0/go.mod h1:C944r1vARzYqiwIZwRBUTTgrQ/t5HeD+yu5BnWfGzfM=
 go.opentelemetry.io/collector/consumer/consumertest v0.166.0 h1:7aRtxQ0zEo3ER6pPxWE7616lvf4nNh8uJ+l9mARNKbk=
 go.opentelemetry.io/collector/consumer/consumertest v0.166.0/go.mod h1:C8Ljt8ZYoQe5JIKpTKS8iOjKswTcHBWUjVlP0FFu62s=
 go.opentelemetry.io/collector/consumer/xconsumer v0.166.0 h1:0YPpL99WAp1vwkcSHF4VAlIEf0PZ0mmBNwQqsLxYuZo=
