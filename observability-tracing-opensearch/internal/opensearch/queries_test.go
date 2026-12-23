@@ -499,3 +499,85 @@ func TestBuildTracesAggregationQuery_TraceCountFiltersRootSpans(t *testing.T) {
 		t.Error("expected distinct_traces to be a cardinality aggregation")
 	}
 }
+
+func TestBuildRootTracesQuery(t *testing.T) {
+	ids := []string{"trace-a", "trace-b"}
+	params := TracesRequestParams{
+		StartTime:     "2025-06-01T00:00:00Z",
+		EndTime:       "2025-06-02T00:00:00Z",
+		Namespace:     "default",
+		ComponentUIDs: []string{"comp-1"},
+	}
+	query := BuildRootTracesQuery(ids, params)
+
+	data, err := json.Marshal(query)
+	if err != nil {
+		t.Fatalf("failed to marshal query: %v", err)
+	}
+	body := string(data)
+
+	for _, want := range []string{
+		`"size":0`,
+		`{"terms":{"traceId":["trace-a","trace-b"]}}`,
+		`{"term":{"parentSpanId":""}}`,
+		`{"range":{"startTime":{"gte":"2025-06-01T00:00:00Z"}}}`,
+		`{"range":{"endTime":{"lte":"2025-06-02T00:00:00Z"}}}`,
+		`"terms":{"field":"traceId","size":2}`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected query to contain %s, got %s", want, body)
+		}
+	}
+
+	// The root may be another service's, so the query itself must not be scoped.
+	unscoped, err := json.Marshal(query["query"])
+	if err != nil {
+		t.Fatalf("failed to marshal query: %v", err)
+	}
+	if strings.Contains(string(unscoped), "resource.openriti.dev/") {
+		t.Errorf("expected the query not to be scoped, got %s", unscoped)
+	}
+
+	// Span contents are only returned under the scope filter.
+	scope, err := json.Marshal(tracesFilter(params))
+	if err != nil {
+		t.Fatalf("failed to marshal scope: %v", err)
+	}
+	if want := `"filter":{"bool":{"filter":` + string(scope) + `}}}`; !strings.Contains(body, want) {
+		t.Errorf("expected scoped_root to be filtered by the scope with %s, got %s", want, body)
+	}
+	if n := strings.Count(body, "top_hits"); n != 1 {
+		t.Errorf("expected top_hits only in scoped_root, got %d in %s", n, body)
+	}
+}
+
+func TestBuildRootlessTracesQuery(t *testing.T) {
+	params := TracesRequestParams{
+		StartTime:     "2025-06-01T00:00:00Z",
+		EndTime:       "2025-06-02T00:00:00Z",
+		Limit:         20,
+		Namespace:     "default",
+		ComponentUIDs: []string{"comp-1"},
+	}
+	data, err := json.Marshal(BuildRootlessTracesQuery(params, 10000))
+	if err != nil {
+		t.Fatalf("failed to marshal query: %v", err)
+	}
+	body := string(data)
+
+	// It must select the same spans as the traces query, but not be bound by its limit.
+	filter, err := json.Marshal(tracesFilter(params))
+	if err != nil {
+		t.Fatalf("failed to marshal filter: %v", err)
+	}
+	for _, want := range []string{
+		`"query":{"bool":{"filter":` + string(filter) + `}}`,
+		`"resource.openriti.dev/namespace":"default"`,
+		`"terms":{"field":"traceId","order":{"own_root":"asc"},"size":10000}`,
+		`"own_root":{"filter":{"term":{"parentSpanId":""}}}`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected query to contain %s, got %s", want, body)
+		}
+	}
+}
