@@ -8,17 +8,6 @@ on:
     branches:
       - main
       - 'release-*'
-    paths:
-      - ".github/workflows/pr.yaml"
-      - "**/init/**"
-      - "**/helm/**"
-      - "**/module.yaml"
-      - "**/*.go"
-      - "**/go.mod"
-      - "**/go.sum"
-      - "**/Dockerfile"
-      - "**/Makefile"
-      - "**/VERSION"
 
 permissions:
   contents: read
@@ -48,6 +37,19 @@ jobs:
           echo "Changed files:"
           echo "$CHANGED_FILES"
           echo ""
+
+          # The workflow starts on every pull request, so that its checks
+          # always report. Only changes to these paths need validation; they
+          # used to be the `paths` filter of the trigger:
+          #   .github/workflows/pr.yaml  **/init/**  **/helm/**
+          #   **/module.yaml  **/*.go  **/go.mod  **/go.sum  **/Dockerfile
+          #   **/Makefile  **/VERSION
+          VALIDATED_PATHS='^\.github/workflows/pr\.yaml$|(^|/)(init|helm)/|(^|/)(module\.yaml|go\.mod|go\.sum|Dockerfile|Makefile|VERSION)$|\.go$'
+          if ! grep -qE "$VALIDATED_PATHS" <<< "$CHANGED_FILES"; then
+            echo "No changed file needs validation."
+            echo "modules=[]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           MODULES=""
           FAILED=false
@@ -199,3 +201,19 @@ jobs:
           flags: ${{ matrix.module }}
           disable_search: true
           fail_ci_if_error: false
+
+  # One check that reports the outcome of the jobs above, so branch rules can
+  # require a single name instead of the per-module job names. The matrix jobs
+  # are skipped when no module changed, which does not fail this job. Add
+  # every new job in this workflow to `needs`.
+  ci-result:
+    needs: [detect-changed-modules, docker-build, unit-tests]
+    # Without always() this job is skipped when a needed job fails, and a
+    # skipped required check counts as passed.
+    if: ${{ always() }}
+    name: CI result
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any needed job failed or was cancelled
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1
