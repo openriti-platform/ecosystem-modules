@@ -3,12 +3,12 @@ module github.com/openchoreo/community-modules/observability-metrics-aws-cloudwa
 go 1.26.2
 
 require (
-	github.com/aws/aws-sdk-go-v2 v1.50.0
+	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.0
 	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.0
 	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.94.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.0
-	github.com/aws/smithy-go v1.31.0
+	github.com/aws/smithy-go v1.31.2
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/google/uuid v1.6.0
 	github.com/oapi-codegen/runtime v1.8.0
