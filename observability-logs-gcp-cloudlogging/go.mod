@@ -3,12 +3,12 @@ module github.com/openchoreo/community-modules/observability-logs-gcp-cloudloggi
 go 1.26.2
 
 require (
-	cloud.google.com/go/logging v1.21.1
+	cloud.google.com/go/logging v1.22.0
 	cloud.google.com/go/monitoring v1.32.1
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/oapi-codegen/runtime v1.8.0
 	google.golang.org/api v0.319.0
-	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2
+	google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 )
