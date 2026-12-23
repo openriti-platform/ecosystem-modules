@@ -243,6 +243,58 @@ func BuildTracesAggregationQuery(params TracesRequestParams) map[string]interfac
 	return query
 }
 
+// RootTracesAggName is the terms aggregation that BuildRootSpansQuery groups trace IDs under.
+const RootTracesAggName = "root_traces"
+
+// BuildRootSpansQuery finds which of the given traces have a root span (parentSpanId == "")
+// within the time window. It applies no component, environment, project or namespace filter:
+// a trace's root can be another service's span, for example a tracing proxy in front of the
+// component. Only trace IDs are returned, grouped under RootTracesAggName, so nothing of the
+// other service's spans leaves the store.
+func BuildRootSpansQuery(traceIDs []string, startTime, endTime string) map[string]interface{} {
+	return map[string]interface{}{
+		"size": 0,
+		"query": map[string]interface{}{
+			"bool": map[string]interface{}{
+				"filter": []map[string]interface{}{
+					{
+						"range": map[string]interface{}{
+							"startTime": map[string]interface{}{
+								"gte": startTime,
+							},
+						},
+					},
+					{
+						"range": map[string]interface{}{
+							"endTime": map[string]interface{}{
+								"lte": endTime,
+							},
+						},
+					},
+					{
+						"terms": map[string]interface{}{
+							"traceId": traceIDs,
+						},
+					},
+					{
+						"term": map[string]interface{}{
+							"parentSpanId": "",
+						},
+					},
+				},
+			},
+		},
+		"aggs": map[string]interface{}{
+			RootTracesAggName: map[string]interface{}{
+				"terms": map[string]interface{}{
+					"field": "traceId",
+					"size":  len(traceIDs),
+				},
+			},
+		},
+	}
+}
+
 // BuildSpanDetailsQuery builds a query for retrieving a specific span by traceId and spanId.
 func BuildSpanDetailsQuery(traceID string, spanID string) map[string]interface{} {
 	filterConditions := []map[string]interface{}{

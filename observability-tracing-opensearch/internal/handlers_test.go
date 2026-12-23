@@ -1001,7 +1001,7 @@ func TestBucketsToTraces_DropsTracesWithoutRootInWindow(t *testing.T) {
 		makeBucket("trace-without-root", "", "", 3),
 	}
 
-	traces := bucketsToTraces(buckets)
+	traces := bucketsToTraces(buckets, nil)
 
 	if len(traces) != 1 {
 		t.Fatalf("expected 1 trace (root-less trace dropped), got %d", len(traces))
@@ -1023,7 +1023,7 @@ func TestBucketsToTraces_AllHaveRoot(t *testing.T) {
 		makeBucket("t2", "r2", "op2", 4),
 	}
 
-	traces := bucketsToTraces(buckets)
+	traces := bucketsToTraces(buckets, nil)
 
 	if len(traces) != 2 {
 		t.Fatalf("expected 2 traces, got %d", len(traces))
@@ -1036,7 +1036,7 @@ func TestBucketsToTraces_NoneHaveRoot(t *testing.T) {
 		makeBucket("t2", "", "", 7),
 	}
 
-	traces := bucketsToTraces(buckets)
+	traces := bucketsToTraces(buckets, nil)
 
 	if len(traces) != 0 {
 		t.Fatalf("expected 0 traces when no root spans in window, got %d", len(traces))
@@ -1044,7 +1044,7 @@ func TestBucketsToTraces_NoneHaveRoot(t *testing.T) {
 }
 
 func TestBucketsToTraces_Empty(t *testing.T) {
-	traces := bucketsToTraces(nil)
+	traces := bucketsToTraces(nil, nil)
 
 	if traces == nil {
 		t.Error("expected non-nil empty slice")
@@ -1062,7 +1062,7 @@ func TestBucketsToTraces_ClippedWindowDropsTrace(t *testing.T) {
 	clipped.EarliestSpan.Hits.Hits[0].Source["spanId"] = "dce652f60f5664d3"
 	clipped.EarliestSpan.Hits.Hits[0].Source["name"] = "execute_task ChatPromptTemplate"
 
-	traces := bucketsToTraces([]opensearch.TraceBucket{clipped})
+	traces := bucketsToTraces([]opensearch.TraceBucket{clipped}, nil)
 
 	if len(traces) != 0 {
 		t.Fatalf("expected clipped trace (no root in window) to be dropped, got %d trace(s) with root %q",

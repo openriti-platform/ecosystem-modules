@@ -499,3 +499,39 @@ func TestBuildTracesAggregationQuery_TraceCountFiltersRootSpans(t *testing.T) {
 		t.Error("expected distinct_traces to be a cardinality aggregation")
 	}
 }
+
+func TestBuildRootSpansQuery(t *testing.T) {
+	query := BuildRootSpansQuery([]string{"t1", "t2"}, "2025-06-01T00:00:00Z", "2025-06-02T00:00:00Z")
+	data, _ := json.Marshal(query)
+
+	var parsed map[string]interface{}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("failed to unmarshal query: %v", err)
+	}
+
+	if parsed["size"] != float64(0) {
+		t.Errorf("expected size 0, got %v", parsed["size"])
+	}
+	filters := parsed["query"].(map[string]interface{})["bool"].(map[string]interface{})["filter"].([]interface{})
+	if len(filters) != 4 {
+		t.Fatalf("expected 4 filters (time range, trace IDs, root), got %d: %s", len(filters), data)
+	}
+	for _, scoped := range []string{componentUIDAttribute, releaseLineUIDAttribute, "namespace", "project-uid", "environment-uid"} {
+		if strings.Contains(string(data), scoped) {
+			t.Errorf("root span lookup must not filter on %q: %s", scoped, data)
+		}
+	}
+	terms := filters[2].(map[string]interface{})["terms"].(map[string]interface{})["traceId"].([]interface{})
+	if len(terms) != 2 || terms[0] != "t1" || terms[1] != "t2" {
+		t.Errorf("expected traceId terms [t1 t2], got %v", terms)
+	}
+	root := filters[3].(map[string]interface{})["term"].(map[string]interface{})
+	if v, ok := root["parentSpanId"]; !ok || v != "" {
+		t.Errorf("expected filter on parentSpanId == \"\", got %v", root)
+	}
+
+	agg := parsed["aggs"].(map[string]interface{})[RootTracesAggName].(map[string]interface{})["terms"].(map[string]interface{})
+	if agg["field"] != "traceId" || agg["size"] != float64(2) {
+		t.Errorf("expected terms on traceId sized to the trace IDs, got %v", agg)
+	}
+}
