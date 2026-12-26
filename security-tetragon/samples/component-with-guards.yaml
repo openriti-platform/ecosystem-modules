@@ -1,6 +1,10 @@
 # A service with all six Tetragon guards. They audit in every environment
 # except production, where the ReleaseBinding switches them to enforce.
 # The ComponentType must list the six traits in allowedTraits.
+#
+# autoDeploy binds new releases in the first environment only. The production
+# binding below gets a release when one is promoted to production, which sets
+# its spec.releaseName. Until then it only holds the guard modes.
 apiVersion: openchoreo.dev/v1alpha1
 kind: Component
 metadata:
