@@ -2,12 +2,15 @@
 #
 # Route a component's LLM traffic through the Roar AI Cloud gateway
 # (https://roar-ai.com/gateway), a managed, OpenAI-compatible gateway with
-# 200+ models, per-key spend caps and data guardrails.
+# per-key spend caps and optional data guardrails.
 #
-# Attach it to any component. The trait:
+# Attach it to a component whose ComponentType renders a Deployment. On other
+# workload types (e.g. CronJob) the patches match nothing and no environment
+# variables are injected. The trait:
 #   - Creates an ExternalSecret that pulls this environment's Roar API key
 #     from the data plane's ClusterSecretStore (OpenBao by default)
-#   - Injects OPENAI_BASE_URL, OPENAI_API_KEY and LLM_MODEL into the workload
+#   - Injects OPENAI_BASE_URL, OPENAI_API_KEY, ANTHROPIC_BASE_URL,
+#     ANTHROPIC_API_KEY and LLM_MODEL into the Deployment's first container
 #
 # The key is resolved per environment from the secret store path
 # roar/<environment> (e.g. roar/development, roar/production), so each
@@ -34,7 +37,7 @@ spec:
         baseUrl:
           type: string
           default: "https://api.roar-ai.com/v1"
-          description: "Roar AI gateway base URL (OpenAI-compatible)"
+          description: "Roar AI gateway base URL (OpenAI-compatible, ending in /v1). Accounts pinned to a country must use its regional address, e.g. https://api.lk.roar-ai.com/v1"
         apiKeyProperty:
           type: string
           default: "api-key"
@@ -93,6 +96,22 @@ spec:
           path: /spec/template/spec/containers/0/env/-
           value:
             name: OPENAI_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: ${metadata.name}-${trait.instanceName}-roar
+                key: api-key
+        # ANTHROPIC_BASE_URL — read by the Anthropic SDKs, which append
+        # /v1/messages themselves, so the /v1 suffix of baseUrl is dropped
+        - op: add
+          path: /spec/template/spec/containers/0/env/-
+          value:
+            name: ANTHROPIC_BASE_URL
+            value: "${parameters.baseUrl.endsWith('/v1') ? parameters.baseUrl.substring(0, size(parameters.baseUrl) - 3) : parameters.baseUrl}"
+        # ANTHROPIC_API_KEY — the same Roar key
+        - op: add
+          path: /spec/template/spec/containers/0/env/-
+          value:
+            name: ANTHROPIC_API_KEY
             valueFrom:
               secretKeyRef:
                 name: ${metadata.name}-${trait.instanceName}-roar

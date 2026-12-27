@@ -6,6 +6,11 @@
 # spend caps are isolated without any key configuration here:
 #   - Development:  roar/development (small-cap key), component default model
 #   - Production:   roar/production (larger-cap key), stronger model
+#
+# Neither binding sets spec.releaseName:
+#   - Development:  autoDeploy on the Component fills it in
+#   - Production:   stays undeployed until you promote a release to it (see
+#                   "Promote to production" in the module README)
 # =============================================================================
 
 # --- Development Environment ---
