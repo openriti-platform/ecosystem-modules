@@ -6,6 +6,8 @@ package prometheus
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -58,6 +60,36 @@ func TestHealthCheck_Failure(t *testing.T) {
 	ctx := context.Background()
 	if err := client.HealthCheck(ctx); err == nil {
 		t.Error("HealthCheck() expected error but got nil")
+	}
+}
+
+func TestQueries_PrometheusNotAnswering(t *testing.T) {
+	// Connections are accepted by the kernel but never answered
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	defer listener.Close()
+
+	client, err := NewClient("http://"+listener.Addr().String(), testLogger())
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+	client.queryTimeout = 50 * time.Millisecond
+
+	// Fails the test instead of hanging it when a query has no timeout of its own
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	now := time.Now()
+
+	if _, err := client.QueryRangeTimeSeries(ctx, "up", now.Add(-time.Hour), now, time.Minute); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("QueryRangeTimeSeries() expected deadline exceeded, got %v", err)
+	}
+	if _, err := client.QueryInstant(ctx, "up", now); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("QueryInstant() expected deadline exceeded, got %v", err)
+	}
+	if ctx.Err() != nil {
+		t.Error("queries waited for the caller's deadline instead of their own")
 	}
 }
 

@@ -15,11 +15,16 @@ import (
 	"github.com/prometheus/common/model"
 )
 
+// defaultQueryTimeout stays below the server's 15s write timeout, so that when Prometheus doesn't
+// answer, the handler can still return an error.
+const defaultQueryTimeout = 14 * time.Second
+
 // Client wraps the Prometheus HTTP API client.
 type Client struct {
-	api     v1.API
-	baseURL string
-	logger  *slog.Logger
+	api          v1.API
+	baseURL      string
+	queryTimeout time.Duration
+	logger       *slog.Logger
 }
 
 // TimeSeriesResponse represents a Prometheus range query response with time series data.
@@ -64,9 +69,10 @@ func NewClient(address string, logger *slog.Logger) (*Client, error) {
 	v1api := v1.NewAPI(client)
 
 	return &Client{
-		baseURL: address,
-		api:     v1api,
-		logger:  logger,
+		baseURL:      address,
+		api:          v1api,
+		queryTimeout: defaultQueryTimeout,
+		logger:       logger,
 	}, nil
 }
 
@@ -89,6 +95,9 @@ func (c *Client) QueryRangeTimeSeries(ctx context.Context, query string, start, 
 		"start", start,
 		"end", end,
 		"step", step)
+
+	ctx, cancel := context.WithTimeout(ctx, c.queryTimeout)
+	defer cancel()
 
 	r := v1.Range{
 		Start: start,
@@ -117,6 +126,9 @@ func (c *Client) QueryRangeTimeSeries(ctx context.Context, query string, start, 
 // in the same TimeSeriesResponse format as QueryRangeTimeSeries.
 func (c *Client) QueryInstant(ctx context.Context, query string, t time.Time) (*TimeSeriesResponse, error) {
 	c.logger.Debug("Executing Prometheus instant query", "time", t)
+
+	ctx, cancel := context.WithTimeout(ctx, c.queryTimeout)
+	defer cancel()
 
 	result, warnings, _, err := c.api.Query(ctx, query, t)
 	if err != nil {

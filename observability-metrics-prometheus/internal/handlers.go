@@ -55,30 +55,11 @@ func NewMetricsHandler(
 
 var _ gen.StrictServerInterface = (*MetricsHandler)(nil)
 
-// Health checks Prometheus connectivity and returns health status.
-func (h *MetricsHandler) Health(ctx context.Context, _ gen.HealthRequestObject) (gen.HealthResponseObject, error) {
-	if h.promClient == nil {
-		status := "unhealthy"
-		errMsg := "prometheus client not configured"
-		return gen.Health503JSONResponse{
-			Status: &status,
-			Error:  &errMsg,
-		}, nil
-	}
-
-	if err := h.promClient.HealthCheck(ctx); err != nil {
-		status := "unhealthy"
-		errMsg := fmt.Sprintf("prometheus: %v", err)
-		return gen.Health503JSONResponse{
-			Status: &status,
-			Error:  &errMsg,
-		}, nil
-	}
-
+// Health reports only that the adapter is running. Alert forwarding and alert rules work without
+// Prometheus, so an outage must not fail the probes.
+func (h *MetricsHandler) Health(_ context.Context, _ gen.HealthRequestObject) (gen.HealthResponseObject, error) {
 	status := "healthy"
-	return gen.Health200JSONResponse{
-		Status: &status,
-	}, nil
+	return gen.Health200JSONResponse{Status: &status}, nil
 }
 
 // QueryMetrics queries Prometheus for resource or HTTP metrics.

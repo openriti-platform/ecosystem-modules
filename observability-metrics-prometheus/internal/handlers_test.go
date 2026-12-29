@@ -64,19 +64,6 @@ func newTestHandlerWithPromClient(t *testing.T) (*MetricsHandler, *httptest.Serv
 	return handler, mockServer
 }
 
-// --- Health tests ---
-
-func TestHealth_NoPromClient(t *testing.T) {
-	handler := newTestHandler("")
-	resp, err := handler.Health(context.Background(), gen.HealthRequestObject{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if _, ok := resp.(gen.Health503JSONResponse); !ok {
-		t.Fatalf("expected 503 response when promClient is nil, got %T", resp)
-	}
-}
-
 // --- QueryMetrics tests ---
 
 func TestQueryMetrics_NilBody(t *testing.T) {

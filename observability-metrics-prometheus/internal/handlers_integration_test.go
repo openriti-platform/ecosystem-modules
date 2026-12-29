@@ -104,13 +104,8 @@ func TestHealth_PrometheusDown(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	healthResp, ok := resp.(gen.Health503JSONResponse)
-	if !ok {
-		t.Fatalf("expected 503 response, got %T", resp)
-	}
-
-	if healthResp.Status == nil || *healthResp.Status != "unhealthy" {
-		t.Errorf("expected status unhealthy, got %v", healthResp.Status)
+	if _, ok := resp.(gen.Health200JSONResponse); !ok {
+		t.Fatalf("expected 200 response, got %T", resp)
 	}
 }
 

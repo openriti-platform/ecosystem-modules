@@ -45,10 +45,10 @@ func main() {
 	}
 
 	if err := promClient.HealthCheck(context.Background()); err != nil {
-		logger.Error("Failed to connect to Prometheus", slog.String("address", cfg.PrometheusAddress), slog.Any("error", err))
-		os.Exit(1)
+		logger.Warn("Failed to connect to Prometheus; metric queries will fail until it is reachable", slog.String("address", cfg.PrometheusAddress), slog.Any("error", err))
+	} else {
+		logger.Info("Successfully connected to Prometheus", slog.String("address", cfg.PrometheusAddress))
 	}
-	logger.Info("Successfully connected to Prometheus", slog.String("address", cfg.PrometheusAddress))
 
 	k8sClient, err := k8s.NewClient(cfg.AlertRuleNamespace)
 	if err != nil {
