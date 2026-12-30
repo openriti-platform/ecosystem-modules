@@ -3,8 +3,8 @@ github.com/apapsch/go-jsonmerge/v2 v2.0.0 h1:axGnT1gRIfimI7gJifB699GoE/oq+F2MU7D
 github.com/apapsch/go-jsonmerge/v2 v2.0.0/go.mod h1:lvDnEdqiQrp0O42VQGgmlKpxL1AP2+08jFMw88y4klk=
 github.com/aws/aws-sdk-go-v2 v1.51.2 h1:qctFgj+9zkrTcCOqHm5ZlrXToyVXLPUYF2uFSO4ZGfY=
 github.com/aws/aws-sdk-go-v2 v1.51.2/go.mod h1:w2QxbADxvPZZyTa2RUgI+/pPbAHdp6q9fi5tDcNVIEE=
-github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1 h1:mmd32a7nah/qXbBpjuq2HLo1laukD5AM5aYNc46up+c=
-github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1/go.mod h1:OiNxu4iPRjZCo1zinZuTbLZgErcwDkza1hm7Yio48Tg=
+github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.2 h1:bv5wiQvwL27c/gdQIVi7XKQdX/Vc2XPJvlX468e9LAQ=
+github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.2/go.mod h1:asxTmNNc13MmnvjaIH2p66WFDnYNpYTgvIyvvVE28b4=
 github.com/aws/aws-sdk-go-v2/config v1.34.0 h1:e9KXLy40uzUB0qrodDxVMrJid5o/8c9xeu10Z/GMdGI=
 github.com/aws/aws-sdk-go-v2/config v1.34.0/go.mod h1:h+pQQBvqsROPllPGkXnxOHlg6ImumhJwCHaPdyH80j8=
 github.com/aws/aws-sdk-go-v2/credentials v1.22.0 h1:9sMEtEn9plN3qHWH9MdsppyD4/16cZvk3x38SnWSxzU=
@@ -19,8 +19,8 @@ github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.20 h1:zXQAwhRiycHJYRk70aDVq5+1aAa
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.20/go.mod h1:qKCDzTCKRN+i50+Z0TlvmgaQ/VMEWwFVIn/NpkTRB50=
 github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.3 h1:znggt3vyzWOgxRH5L/Ei6u2pm3RFlLeuF22zqGrhQqg=
 github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.3/go.mod h1:VtVHvGB+03jtbFE5eCJQdrkAcwpnkl0OD1zDC3XyOPM=
-github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.96.0 h1:iokhbpq21Y649JDsdJjm570T9vp0C6tiLnpBQO1NWVw=
-github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.96.0/go.mod h1:KEej8qaqY955UJBTsmLvl0f8O52HZ8MmzCHFP2Fd7eY=
+github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.96.1 h1:15pVJ7wa62A/xVeHZ9QY6xD/4kSJsipdQe3srmeqDEc=
+github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.96.1/go.mod h1:33BNisojOHPQ5hl+CiTADeqyqp80t2E43Z0dlslz+Ps=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.32 h1:Uzg9h+4UW+oUPB4Y+TEFJ//1FmPwfIVCYLQT66HA0vE=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.32/go.mod h1:IWECmFyVO7hKQCCAFyymmu/SfupMcybqaLPgAHnGeY8=
 github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.20 h1:7ya0SOTn3Tj5KX48/3DQt+brRLn1zPwPmwXF2wZ+sNM=
