@@ -25,7 +25,7 @@ helm upgrade --install observability-metrics-prometheus \
   oci://cr.openriti.dev/openriti-platform/helm-charts/observability-metrics-prometheus \
   --create-namespace \
   --namespace openriti-observability-plane \
-  --version 0.10.0
+  --version 0.11.0
 ```
 
 ### Multi-cluster topology
@@ -37,7 +37,7 @@ helm upgrade --install observability-metrics-prometheus \
   oci://cr.openriti.dev/openriti-platform/helm-charts/observability-metrics-prometheus \
   --create-namespace \
   --namespace openriti-observability-plane \
-  --version 0.10.0 \
+  --version 0.11.0 \
   --set global.installationMode="multiClusterReceiver" \
   --set-json 'prometheusCustomizations.http.hostnames=["prometheus.observability.example.com"]'
 ```
@@ -51,7 +51,7 @@ helm upgrade --install observability-metrics-prometheus \
   oci://cr.openriti.dev/openriti-platform/helm-charts/observability-metrics-prometheus \
   --create-namespace \
   --namespace openriti-observability-plane \
-  --version 0.10.0 \
+  --version 0.11.0 \
   --set global.installationMode="multiClusterExporter" \
   --set prometheusCustomizations.http.observabilityPlaneUrl=http://prometheus.observability.example.com:9091/api/v1/write \
   --set kube-prometheus-stack.prometheus.enabled=false \
@@ -85,6 +85,215 @@ prometheusCustomizations:
 | `prometheusCustomizations.remoteWrite.tlsInsecureSkipVerify` | `false`    | Skip TLS certificate verification for self-signed certs on the receiver.              |
 | `prometheusCustomizations.remoteWrite.tlsConfig`             | `{}`       | TLS settings for the remote write entry (`ca`, `cert`, `keySecret`, `serverName`, `insecureSkipVerify`), passed as-is to the PrometheusAgent. |
 | `prometheusCustomizations.agent.image`                       | `quay.io/prometheus/prometheus:v3.15.1-distroless` | Image for the PrometheusAgent. Empty falls back to the operator's compiled-in default. |
+
+### Using VictoriaMetrics instead of the bundled Prometheus
+
+The adapter can read metrics from [VictoriaMetrics](https://docs.victoriametrics.com/victoriametrics/) instead, with the bundled Prometheus turned off.
+
+If you're switching an existing installation, alert rules carry over but stored metrics and Alertmanager silences don't. The old data volumes are kept, see [Removing the data volumes](#removing-the-data-volumes). CPU and HTTP metrics can read a few percent differently, because VictoriaMetrics [calculates `rate()` and `increase()` differently](https://docs.victoriametrics.com/victoriametrics/metricsql/), so check CPU alerts with tight thresholds.
+
+#### 1) Install the Prometheus operator CRDs
+
+Skip this step if you're switching an existing installation, which already has them.
+
+The adapter stores alert rules as `PrometheusRule` resources, and modules such as [finops-opencost](../finops-opencost) add `ServiceMonitor` resources. The VictoriaMetrics operator converts both to its own resources, but [doesn't ship the CRDs](https://docs.victoriametrics.com/operator/integrations/prometheus/). The `helm` field manager lets Helm take them over if you switch back to the bundled Prometheus.
+
+```bash
+kubectl apply --server-side --field-manager=helm \
+  -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.96.0/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml \
+  -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.96.0/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml
+```
+
+#### 2) Install VictoriaMetrics
+
+Save these values as `victoria-metrics-values.yaml`:
+
+```yaml
+nameOverride: vmks
+
+victoria-metrics-operator:
+  operator:
+    # Without this, alert rules deleted in OpenRiti keep firing.
+    enable_converter_ownership: true
+  resources:
+    limits:
+      cpu: 120m
+      memory: 320Mi
+    requests:
+      cpu: 80m
+      memory: 120Mi
+
+vmsingle:
+  spec:
+    # There is no size limit, so size the volume (20Gi by default) for this period.
+    retentionPeriod: 10d
+
+kube-state-metrics:
+  collectors:
+    - pods
+  # The adapter finds a component's pods by these labels.
+  metricLabelsAllowlist:
+    - pods=[openriti.dev/component-uid,openriti.dev/project-uid,openriti.dev/environment-uid,openriti.dev/release-line-uid,openriti.dev/release-line-component-uid,openriti.dev/resource-uid,openriti.dev/namespace,openriti.dev/component,openriti.dev/project,openriti.dev/environment,openriti.dev/resource]
+
+alertmanager:
+  spec:
+    # Keeps silences and the notification log across restarts.
+    storage:
+      volumeClaimTemplate:
+        spec:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 1Gi
+  config:
+    route:
+      receiver: blackhole
+      routes:
+        - receiver: openriti-alerts
+          matchers:
+            - openriti_alert = "true"
+          group_by: ["alertname"]
+          group_wait: 30s
+          group_interval: 5m
+          repeat_interval: 12h
+    receivers:
+      - name: blackhole
+      - name: openriti-alerts
+        webhook_configs:
+          - url: http://metrics-adapter:9099/api/v1alpha1/alerts/webhook
+            send_resolved: false
+
+# OpenRiti doesn't use the rest of the stack, and the bundled setup leaves it out too.
+grafana:
+  enabled: false
+prometheus-node-exporter:
+  enabled: false
+syncJob: # default rules and dashboards
+  enabled: false
+kubeApiServer:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+coreDns:
+  enabled: false
+```
+
+Install the [VictoriaMetrics K8s Stack](https://docs.victoriametrics.com/helm/victoria-metrics-k8s-stack/) in the observability plane namespace. The default network policy there only accepts traffic from the same namespace, so Alertmanager couldn't reach the adapter from another one.
+
+```bash
+helm repo add vm https://victoriametrics.github.io/helm-charts/
+helm upgrade --install vmks vm/victoria-metrics-k8s-stack \
+  --create-namespace \
+  --namespace openriti-observability-plane \
+  --version 0.102.0 \
+  --values victoria-metrics-values.yaml
+```
+
+If this fails with `no matches for kind "VMAgent"`, run it again. Kubernetes was still registering the new resource types.
+
+#### 3) Install this module without the bundled Prometheus
+
+```bash
+helm upgrade --install observability-metrics-prometheus \
+  oci://cr.openriti.dev/openriti-platform/helm-charts/observability-metrics-prometheus \
+  --create-namespace \
+  --namespace openriti-observability-plane \
+  --version 0.11.0 \
+  --reset-then-reuse-values \
+  --set kube-prometheus-stack.enabled=false \
+  --set adapter.prometheusAddress=http://vmsingle-vmks:8428
+```
+
+#### Receiving metrics from other clusters
+
+Install the exporters as in [Multi-cluster topology](#multi-cluster-topology). The `multiClusterReceiver` mode only routes to the bundled Prometheus, so use `--set global.installationMode=singleCluster` in step 3, and let VictoriaMetrics receive the metrics by adding a route to its values:
+
+```yaml
+vmsingle:
+  route:
+    enabled: true
+    parentRefs:
+      - name: gateway-default
+    hostnames:
+      - prometheus.observability.example.com
+    matches:
+      - path:
+          type: Exact
+          value: /api/v1/write
+```
+
+#### Cost data and budget alerts
+
+These need [finops-opencost](../finops-opencost), which reads from the bundled Prometheus by default. Point it at VictoriaMetrics by adding these flags to its install command:
+
+```bash
+  --set opencost.opencost.prometheus.internal.serviceName=vmsingle-vmks \
+  --set opencost.opencost.prometheus.internal.port=8428
+```
+
+#### Using the cluster version
+
+The [cluster version](https://docs.victoriametrics.com/victoriametrics/cluster-victoriametrics/) runs VictoriaMetrics as several pods and keeps two copies of the data by default. Follow the steps above with these changes. The `0` in the paths is the default tenant.
+
+In step 2, replace the `vmsingle` block with:
+
+```yaml
+vmsingle:
+  enabled: false
+
+vmcluster:
+  enabled: true
+  spec:
+    # There is no size limit, so size the vmstorage volumes (10Gi each by default) for this period.
+    retentionPeriod: 10d
+```
+
+In step 3, use this address:
+
+```bash
+  --set adapter.prometheusAddress=http://vmselect-vmks:8481/select/0/prometheus
+```
+
+To receive metrics from other clusters, use this route, and end the exporters' `observabilityPlaneUrl` with `/insert/0/prometheus/api/v1/write`:
+
+```yaml
+vmcluster:
+  route:
+    insert:
+      enabled: true
+      parentRefs:
+        - name: gateway-default
+      hostnames:
+        - prometheus.observability.example.com
+      matches:
+        - path:
+            type: Exact
+            value: /insert/0/prometheus/api/v1/write
+```
+
+For finops-opencost, use these flags:
+
+```bash
+  --set opencost.opencost.prometheus.internal.serviceName=vmselect-vmks \
+  --set opencost.opencost.prometheus.internal.port=8481 \
+  --set opencost.opencost.prometheus.internal.path=/select/0/prometheus
+```
+
+#### Switching back to the bundled Prometheus
+
+Uninstall both releases, then install this module again as shown in [Installation](#installation). Alert rules are kept.
+
+- If you use finops-opencost, run its install command again with `--reset-values` instead of the flags above, plus any other settings you need. Otherwise Helm keeps the old address.
+- If other clusters send metrics, install this module as the receiver. If you used the cluster version, also change the end of the exporters' `observabilityPlaneUrl` back to `/api/v1/write`.
+
+```bash
+helm uninstall observability-metrics-prometheus vmks --namespace openriti-observability-plane
+```
 
 ## Storage and retention
 
@@ -247,6 +456,6 @@ Bundled upstream Helm charts:
 
 | OpenRiti Version | Module Version  |
 | ------------------ | --------------- |
-| v1.4.0 and later   | 0.10.x          |
+| v1.4.0 and later   | 0.11.x          |
 | v1.1.x - v1.3.x    | 0.6.x - 0.8.x   |
 | v1.0.x             | 0.3.x           |

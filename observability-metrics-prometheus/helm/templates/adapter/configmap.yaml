@@ -12,7 +12,7 @@ metadata:
 data:
   OBSERVABILITY_NAMESPACE: "{{ .Release.Namespace }}"
   OBSERVER_INTERNAL_URL: "http://observer-internal.{{ .Release.Namespace }}:8081"
-  PROMETHEUS_ADDRESS: "http://openriti-observability-prometheus.{{ .Release.Namespace }}:9091"
+  PROMETHEUS_ADDRESS: {{ .Values.adapter.prometheusAddress | default (printf "http://openriti-observability-prometheus.%s:9091" .Release.Namespace) | quote }}
   SERVER_PORT: "9099"
   LOG_LEVEL: "{{ .Values.adapter.logLevel | default "INFO" }}"
 {{- end }}

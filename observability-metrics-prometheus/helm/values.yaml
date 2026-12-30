@@ -211,6 +211,9 @@ kube-prometheus-stack:
     enabled: false
 
 adapter:
+  # Prometheus-compatible query API to read metrics from, e.g. "http://vmsingle-vmks:8428".
+  # Empty uses the bundled Prometheus. Stored in a ConfigMap and logged, so don't put credentials in it.
+  prometheusAddress: ""
   image:
     repository: "cr.openriti.dev/openriti-platform/observability-metrics-prometheus-adapter"
     tag: "" # Defaults to Chart.AppVersion via the template
