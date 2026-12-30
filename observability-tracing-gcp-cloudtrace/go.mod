@@ -3,7 +3,7 @@ module github.com/openchoreo/community-modules/observability-tracing-gcp-cloudtr
 go 1.26.1
 
 require (
-	cloud.google.com/go/trace v1.18.1
+	cloud.google.com/go/trace v1.19.0
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/oapi-codegen/runtime v1.8.0
 	google.golang.org/api v0.319.0
@@ -42,6 +42,6 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2 // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
 )
