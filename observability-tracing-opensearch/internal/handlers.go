@@ -180,9 +180,12 @@ func (h *TracingHandler) queryTracesWithAggregation(ctx context.Context, params 
 		}, nil
 	}
 
-	traces := bucketsToTraces(aggResult.Traces.Buckets)
+	rootedElsewhere := h.tracesRootedOutOfScope(ctx, aggResult.Traces.Buckets, params)
+	traces := bucketsToTraces(aggResult.Traces.Buckets, rootedElsewhere)
 
-	totalCount := aggResult.TraceCount.DistinctTraces.Value
+	// trace_count only counts traces whose root span is in scope; add the ones on this page
+	// whose root is another service's.
+	totalCount := aggResult.TraceCount.DistinctTraces.Value + len(rootedElsewhere)
 	if totalCount > maxLimit {
 		totalCount = maxLimit
 	}
@@ -231,17 +234,71 @@ func parseTracesAggregation(raw json.RawMessage) (*opensearch.TracesAggregationR
 	return &result, nil
 }
 
-// bucketsToTraces converts buckets to trace entries, dropping any trace whose root
-// span is not within the queried window.
-func bucketsToTraces(buckets []opensearch.TraceBucket) []traceEntry {
-	traces := make([]traceEntry, 0, len(buckets))
+// tracesRootedOutOfScope returns the IDs of the traces among buckets that have no root span in
+// the queried scope but do have one within the queried window, emitted by another service (for
+// example a tracing proxy in front of the component). The scope filters of the aggregation query
+// drop such a root, so it is looked up without them. On a failed lookup it logs and returns nil,
+// so those traces are dropped as before.
+func (h *TracingHandler) tracesRootedOutOfScope(ctx context.Context, buckets []opensearch.TraceBucket, params opensearch.TracesRequestParams) map[string]bool {
+	var rootless []string
 	for _, bucket := range buckets {
 		if !traceHasRootSpan(bucket) {
+			rootless = append(rootless, bucket.Key)
+		}
+	}
+	if len(rootless) == 0 {
+		return nil
+	}
+
+	query := opensearch.BuildRootSpansQuery(rootless, params.StartTime, params.EndTime)
+	response, err := h.client.SearchRaw(ctx, []string{tracesIndex}, query)
+	if err != nil {
+		h.logger.Warn("Failed to look up out-of-scope root spans", slog.Any("error", err))
+		return nil
+	}
+	var result opensearch.RootTracesAggregationResult
+	if len(response.Aggregations) > 0 {
+		if err := json.Unmarshal(response.Aggregations, &result); err != nil {
+			h.logger.Warn("Failed to parse out-of-scope root spans", slog.Any("error", err))
+			return nil
+		}
+	}
+
+	rooted := make(map[string]bool, len(result.RootTraces.Buckets))
+	for _, b := range result.RootTraces.Buckets {
+		rooted[b.Key] = true
+	}
+	return rooted
+}
+
+// bucketsToTraces converts buckets to trace entries, dropping any trace whose root
+// span is not within the queried window. A trace whose root span is in the window but
+// outside the queried scope (its ID in rootedElsewhere) is kept and named after its
+// earliest span in scope.
+func bucketsToTraces(buckets []opensearch.TraceBucket, rootedElsewhere map[string]bool) []traceEntry {
+	traces := make([]traceEntry, 0, len(buckets))
+	for _, bucket := range buckets {
+		if traceHasRootSpan(bucket) {
+			traces = append(traces, buildTraceFromBucket(bucket))
 			continue
 		}
-		traces = append(traces, buildTraceFromBucket(bucket))
+		if !rootedElsewhere[bucket.Key] {
+			continue
+		}
+		trace := buildTraceFromBucket(bucket)
+		trace.TraceName = earliestSpanName(bucket)
+		traces = append(traces, trace)
 	}
 	return traces
+}
+
+// earliestSpanName returns the name of the bucket's earliest span, or "" when it has none.
+func earliestSpanName(bucket opensearch.TraceBucket) string {
+	if len(bucket.EarliestSpan.Hits.Hits) == 0 {
+		return ""
+	}
+	name, _ := bucket.EarliestSpan.Hits.Hits[0].Source["name"].(string)
+	return name
 }
 
 // traceHasRootSpan reports whether the trace's root span fell within the queried window.
