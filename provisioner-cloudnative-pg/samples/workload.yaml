@@ -1,0 +1,28 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# A Workload that uses `orders-db`. Each output becomes an environment variable,
+# with the values for whichever environment the component runs in.
+#
+# The credentials reach the container from a Secret on the data plane. Their
+# values never pass through the control plane.
+apiVersion: openriti.dev/v1alpha1
+kind: Workload
+metadata:
+  name: orders-api
+  namespace: default
+spec:
+  owner:
+    projectName: shop
+    componentName: orders-api
+  container:
+    image: ghcr.io/example/orders-api:latest
+  dependencies:
+    resources:
+      - ref: orders-db
+        envBindings:
+          host: DB_HOST
+          port: DB_PORT
+          database: DB_NAME
+          username: DB_USER
+          password: DB_PASSWORD

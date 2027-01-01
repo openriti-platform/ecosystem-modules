@@ -1,0 +1,51 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Restores the production `orders-db` into a new database, `orders-db-restored`.
+#
+# A restore always makes a new Resource and never changes the original. Keep
+# `database` and `version` the same as the original's.
+apiVersion: openriti.dev/v1alpha1
+kind: Resource
+metadata:
+  name: orders-db-restored
+  namespace: default
+spec:
+  owner:
+    projectName: shop
+  type:
+    kind: ClusterResourceType
+    name: postgres-cloudnative-pg
+  parameters:
+    database: orders
+    version: "18"
+---
+apiVersion: openriti.dev/v1alpha1
+kind: ResourceReleaseBinding
+metadata:
+  name: orders-db-restored-production
+  namespace: default
+spec:
+  owner:
+    projectName: shop
+    resourceName: orders-db-restored
+  environment: production
+  resourceTypeEnvironmentConfigs:
+    instances: 3
+    cpu: "1"
+    memory: 4Gi
+    storageSize: 50Gi
+    postgresParameters:
+      shared_buffers: 1GB
+      max_connections: "200"
+    # The same object store the original writes its backups to.
+    objectStore:
+      destinationPath: s3://postgres-backups/openriti
+      endpointURL: https://s3.example.com
+      credentialsKey: postgres-backup-s3
+    restore:
+      resource: orders-db
+      # Leave targetTime out to restore the latest state.
+      targetTime: "2026-12-27T10:30:00Z"
+    # The restored database needs backups of its own.
+    backup: {}

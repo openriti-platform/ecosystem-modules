@@ -1,0 +1,35 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The `production` binding of `orders-db`: three instances with a nightly
+# backup. The database is kept if this binding is deleted, because the
+# ResourceType sets retainPolicy: Retain.
+#
+# spec.resourceRelease is left out, so nothing is created until the binding is
+# promoted to a ResourceRelease. See "Create a database" in the README.
+apiVersion: openriti.dev/v1alpha1
+kind: ResourceReleaseBinding
+metadata:
+  name: orders-db-production
+  namespace: default
+spec:
+  owner:
+    projectName: shop
+    resourceName: orders-db
+  environment: production
+  resourceTypeEnvironmentConfigs:
+    instances: 3
+    cpu: "1"
+    memory: 4Gi
+    storageSize: 50Gi
+    postgresParameters:
+      shared_buffers: 1GB
+      max_connections: "200"
+    objectStore:
+      destinationPath: s3://postgres-backups/openriti
+      endpointURL: https://s3.example.com
+      credentialsKey: postgres-backup-s3
+    backup:
+      # Every night at 02:00.
+      schedule: "0 0 2 * * *"
+      retention: 30d

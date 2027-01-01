@@ -1,0 +1,24 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The `development` binding of `orders-db`: one small instance that is deleted,
+# with its data, when this binding is deleted.
+#
+# spec.resourceRelease is left out, so nothing is created until the binding is
+# promoted to a ResourceRelease. See "Create a database" in the README.
+apiVersion: openriti.dev/v1alpha1
+kind: ResourceReleaseBinding
+metadata:
+  name: orders-db-development
+  namespace: default
+spec:
+  owner:
+    projectName: shop
+    resourceName: orders-db
+  environment: development
+  retainPolicy: Delete
+  resourceTypeEnvironmentConfigs:
+    instances: 1
+    cpu: 100m
+    memory: 512Mi
+    storageSize: 1Gi

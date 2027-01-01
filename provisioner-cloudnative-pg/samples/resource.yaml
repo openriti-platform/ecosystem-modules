@@ -1,0 +1,26 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# A PostgreSQL database for the `shop` project. These parameters are the same
+# in every environment. Size, backups and the rest are set per environment on
+# the ResourceReleaseBinding.
+apiVersion: openriti.dev/v1alpha1
+kind: Resource
+metadata:
+  name: orders-db
+  namespace: default
+spec:
+  owner:
+    projectName: shop
+  type:
+    kind: ClusterResourceType
+    name: postgres-cloudnative-pg
+  parameters:
+    database: orders
+    version: "18"
+    initSQL: |
+      CREATE TABLE IF NOT EXISTS orders (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        item TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );

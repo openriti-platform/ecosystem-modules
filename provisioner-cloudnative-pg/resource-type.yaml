@@ -1,0 +1,365 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# PostgreSQL that runs in the data plane's own cluster, managed by the
+# CloudNativePG operator. Apply on the control plane.
+#
+# Outputs use the same names as the built-in `postgres` type (host, port,
+# database, username, password, url), so a Workload's envBindings carry over.
+# `caCert` is extra.
+#
+# The defaults are for production: three instances, TLS required, and the
+# database is kept when its binding is deleted. Development environments turn
+# these down on the ResourceReleaseBinding; see
+# samples/resource-release-binding-development.yaml.
+#
+# Two names are used throughout:
+#
+#   Cluster name   metadata.name, shortened only when it is over 50 characters,
+#                  the most CloudNativePG accepts.
+#   Archive name   <namespace>.<project>.<environment>.<resource>.pg<version>,
+#                  the folder in the object store that holds one database's
+#                  backups. The version is part of it because backups cannot be
+#                  shared between PostgreSQL major versions.
+apiVersion: openriti.dev/v1alpha1
+kind: ClusterResourceType
+metadata:
+  name: postgres-cloudnative-pg
+  labels:
+    app.kubernetes.io/name: provisioner-cloudnative-pg
+    app.kubernetes.io/part-of: openriti
+  annotations:
+    openriti.dev/local-dev-addresses: client=outputs.host:outputs.port
+    openriti.dev/description: >-
+      PostgreSQL that runs in your own cluster, managed by CloudNativePG, with
+      failover, TLS, backups and restore.
+spec:
+  parameters:
+    openAPIV3Schema:
+      type: object
+      additionalProperties: false
+      properties:
+        database:
+          type: string
+          description: Name of the application database. Set it once; it cannot be renamed later.
+          pattern: "^[a-z_][a-z0-9_]{0,62}$"
+          default: appdb
+        version:
+          type: string
+          description: >-
+            PostgreSQL major version. Raising it upgrades the database, which
+            is offline during the upgrade.
+          enum: ["15", "16", "17", "18", "19"]
+          default: "18"
+        initSQL:
+          type: string
+          description: >-
+            SQL run once, when the database is first created. The application
+            user owns what it creates. Later changes have no effect, and it is
+            skipped when restoring from a backup.
+          default: ""
+
+  environmentConfigs:
+    openAPIV3Schema:
+      type: object
+      additionalProperties: false
+      properties:
+        instances:
+          type: integer
+          description: >-
+            One primary plus standbys. With three or more, a commit waits until
+            one standby has it.
+          minimum: 1
+          maximum: 9
+          default: 3
+        cpu:
+          type: string
+          description: CPU request for each instance.
+          default: 500m
+        memory:
+          type: string
+          description: Memory request and limit for each instance.
+          default: 1Gi
+        storageSize:
+          type: string
+          description: Volume size for each instance. It can grow but not shrink.
+          default: 10Gi
+        storageClassName:
+          type: string
+          description: Empty uses the cluster's default StorageClass.
+          default: ""
+        requireTLS:
+          type: boolean
+          description: Refuse connections that do not use TLS.
+          default: true
+        postgresParameters:
+          type: object
+          description: PostgreSQL settings, such as max_connections. Values are strings.
+          additionalProperties:
+            type: string
+          default: {}
+
+        objectStore:
+          type: object
+          additionalProperties: false
+          description: S3-compatible storage for backups. Needed by backup and restore.
+          required: [destinationPath, credentialsKey]
+          properties:
+            destinationPath:
+              type: string
+              description: Bucket and optional folder, such as s3://backups/postgres.
+              pattern: "^s3://.+"
+            endpointURL:
+              type: string
+              description: Address of the S3 service. Empty means AWS S3.
+              default: ""
+            credentialsKey:
+              type: string
+              description: >-
+                Key in the data plane's secret store that holds the properties
+                accessKeyId and secretAccessKey.
+              minLength: 1
+
+        backup:
+          type: object
+          additionalProperties: false
+          description: Turns backups on. Needs objectStore. Use an empty object for the defaults.
+          properties:
+            schedule:
+              type: string
+              description: >-
+                When to take a full backup, as a cron expression with six
+                fields. The first field is seconds.
+              default: "0 0 2 * * *"
+            retention:
+              type: string
+              description: How far back a restore can go, in days, weeks or months.
+              pattern: "^[1-9][0-9]*[dwm]$"
+              default: 30d
+
+        restore:
+          type: object
+          additionalProperties: false
+          description: >-
+            Creates this database from another one's backup. Needs objectStore.
+            Only read when the database is first created.
+          required: [resource]
+          properties:
+            resource:
+              type: string
+              description: Name of the Resource to restore from, in the same project.
+              minLength: 1
+            environment:
+              type: string
+              description: Environment to restore from. Empty means this one.
+              default: ""
+            targetTime:
+              type: string
+              description: >-
+                Point in time to restore to, such as 2026-12-27T10:30:00Z. It
+                must be after a full backup finished and before the last
+                archived change. Empty restores the latest state.
+              default: ""
+
+  retainPolicy: Retain
+
+  outputs:
+    - name: host
+      value: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}-rw.${metadata.namespace}.svc.cluster.local"
+    - name: port
+      value: "5432"
+    # CloudNativePG writes this Secret. Only its name and keys reach the
+    # control plane.
+    - name: database
+      secretKeyRef:
+        name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}-app"
+        key: dbname
+    - name: username
+      secretKeyRef:
+        name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}-app"
+        key: username
+    - name: password
+      secretKeyRef:
+        name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}-app"
+        key: password
+    # No sslmode, so the client's own default applies.
+    - name: url
+      secretKeyRef:
+        name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}-app"
+        key: fqdn-uri
+    # For clients that check the server's certificate (sslmode=verify-full).
+    - name: caCert
+      secretKeyRef:
+        name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}-ca"
+        key: ca.crt
+
+  resources:
+    - id: cluster
+      readyWhen: "${has(applied.cluster.status.conditions) && applied.cluster.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')}"
+      template:
+        apiVersion: postgresql.cnpg.io/v1
+        kind: Cluster
+        metadata:
+          name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}"
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          instances: ${environmentConfigs.instances}
+
+          # A disruption budget on a single instance would block node drains.
+          enablePDB: ${environmentConfigs.instances > 1}
+
+          # The catalog on the data plane decides the exact image for each major
+          # version, so platform teams control patch updates and registries.
+          imageCatalogRef:
+            apiGroup: postgresql.cnpg.io
+            kind: ClusterImageCatalog
+            name: postgresql-standard-trixie
+            major: ${int(parameters.version)}
+
+          # Puts the platform labels on the pods, so OpenRiti can find their
+          # logs, events and metrics.
+          inheritedMetadata:
+            labels: ${metadata.labels}
+
+          bootstrap: |
+            ${has(environmentConfigs.restore)
+              ? {"recovery": {
+                  "source": "origin",
+                  "database": parameters.database,
+                  "owner": "app",
+                  "recoveryTarget": environmentConfigs.restore.targetTime != ""
+                    ? {"targetTime": environmentConfigs.restore.targetTime}
+                    : riti_omit()}}
+              : {"initdb": {
+                  "database": parameters.database,
+                  "owner": "app",
+                  "postInitApplicationSQL": parameters.initSQL != ""
+                    ? ["SET ROLE app", parameters.initSQL, "RESET ROLE"]
+                    : riti_omit()}}}
+
+          externalClusters: |
+            ${has(environmentConfigs.restore)
+              ? [{"name": "origin",
+                  "plugin": {
+                    "name": "barman-cloud.cloudnative-pg.io",
+                    "parameters": {
+                      "barmanObjectName": size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name),
+                      "serverName": metadata.resourceNamespace + "." + metadata.projectName + "." + (environmentConfigs.restore.environment != "" ? environmentConfigs.restore.environment : metadata.environmentName) + "." + environmentConfigs.restore.resource + ".pg" + parameters.version}}}]
+              : riti_omit()}
+
+          plugins: |
+            ${has(environmentConfigs.backup)
+              ? [{"name": "barman-cloud.cloudnative-pg.io",
+                  "isWALArchiver": true,
+                  "parameters": {
+                    "barmanObjectName": size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name),
+                    "serverName": metadata.resourceNamespace + "." + metadata.projectName + "." + metadata.environmentName + "." + metadata.resourceName + ".pg" + parameters.version}}]
+              : riti_omit()}
+
+          postgresql:
+            parameters: ${environmentConfigs.postgresParameters}
+            # Commits wait for one standby, and failover only goes ahead when
+            # the new primary is known to have every such commit. With two
+            # instances this would stop all writes whenever the only standby is
+            # down, so it needs three.
+            synchronous: |
+              ${environmentConfigs.instances >= 3
+                ? {"method": "any", "number": 1, "failoverQuorum": true}
+                : riti_omit()}
+            pg_hba: |
+              ${environmentConfigs.requireTLS
+                ? ["hostnossl all all all reject"]
+                : riti_omit()}
+
+          resources:
+            requests:
+              cpu: ${environmentConfigs.cpu}
+              memory: ${environmentConfigs.memory}
+            limits:
+              memory: ${environmentConfigs.memory}
+
+          storage:
+            size: ${environmentConfigs.storageSize}
+            storageClass: |
+              ${environmentConfigs.storageClassName != ""
+                ? environmentConfigs.storageClassName
+                : riti_omit()}
+
+    - id: object-store-credentials
+      includeWhen: "${has(environmentConfigs.backup) || has(environmentConfigs.restore)}"
+      template:
+        apiVersion: external-secrets.io/v1
+        kind: ExternalSecret
+        metadata:
+          name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}-object-store"
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          refreshInterval: 1h
+          secretStoreRef:
+            kind: ClusterSecretStore
+            name: ${dataplane.secretStore}
+          target:
+            name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}-object-store"
+            creationPolicy: Owner
+          data:
+            - secretKey: accessKeyId
+              remoteRef:
+                key: ${environmentConfigs.objectStore.credentialsKey}
+                property: accessKeyId
+            - secretKey: secretAccessKey
+              remoteRef:
+                key: ${environmentConfigs.objectStore.credentialsKey}
+                property: secretAccessKey
+
+    - id: object-store
+      includeWhen: "${has(environmentConfigs.backup) || has(environmentConfigs.restore)}"
+      template:
+        apiVersion: barmancloud.cnpg.io/v1
+        kind: ObjectStore
+        metadata:
+          name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}"
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          retentionPolicy: |
+            ${has(environmentConfigs.backup) ? environmentConfigs.backup.retention : riti_omit()}
+          configuration:
+            destinationPath: ${environmentConfigs.objectStore.destinationPath}
+            endpointURL: |
+              ${environmentConfigs.objectStore.endpointURL != ""
+                ? environmentConfigs.objectStore.endpointURL
+                : riti_omit()}
+            s3Credentials:
+              accessKeyId:
+                name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}-object-store"
+                key: accessKeyId
+              secretAccessKey:
+                name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}-object-store"
+                key: secretAccessKey
+            data:
+              compression: gzip
+            wal:
+              compression: gzip
+
+    - id: scheduled-backup
+      includeWhen: "${has(environmentConfigs.backup)}"
+      template:
+        apiVersion: postgresql.cnpg.io/v1
+        kind: ScheduledBackup
+        metadata:
+          name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}"
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          schedule: ${environmentConfigs.backup.schedule}
+          # Take the first backup at once. Without a full backup there is
+          # nothing to restore from.
+          immediate: true
+          backupOwnerReference: cluster
+          cluster:
+            name: "${size(metadata.name) <= 50 ? metadata.name : riti_generate_name_limit(50, metadata.name)}"
+          method: plugin
+          pluginConfiguration:
+            name: barman-cloud.cloudnative-pg.io

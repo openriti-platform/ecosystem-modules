@@ -1,0 +1,49 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Lets the OpenRiti data-plane agent manage the CloudNativePG objects that this
+# module's ResourceType creates. The agent cannot touch them by default, and the
+# ResourceReleaseBinding reports an apply failure without this.
+#
+# The agent only creates these three kinds. CloudNativePG creates the pods,
+# volumes and Secrets behind them under its own permissions.
+#
+# The subject below is the standard data-plane agent ServiceAccount
+# (`cluster-agent-dataplane` in `openriti-data-plane`). If your data plane uses
+# a different ServiceAccount name or namespace, edit the ClusterRoleBinding
+# subject. Apply this on the cluster running the OpenRiti data plane.
+#
+# Keep this grant until every database is gone. If the agent loses `delete`
+# while some still exist, OpenRiti can no longer remove them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openriti-cluster-agent-cloudnative-pg
+  labels:
+    app.kubernetes.io/name: provisioner-cloudnative-pg
+    app.kubernetes.io/part-of: openriti
+    app.kubernetes.io/component: cluster-agent
+rules:
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["clusters", "scheduledbackups"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["barmancloud.cnpg.io"]
+    resources: ["objectstores"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openriti-cluster-agent-cloudnative-pg
+  labels:
+    app.kubernetes.io/name: provisioner-cloudnative-pg
+    app.kubernetes.io/part-of: openriti
+    app.kubernetes.io/component: cluster-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openriti-cluster-agent-cloudnative-pg
+subjects:
+  - kind: ServiceAccount
+    name: cluster-agent-dataplane
+    namespace: openriti-data-plane
