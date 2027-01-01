@@ -1,0 +1,15 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: openriti.dev/v1alpha1
+kind: Resource
+metadata:
+  name: shop-llm
+  namespace: default
+spec:
+  owner:
+    projectName: shop
+  type:
+    kind: ClusterResourceType
+    name: llm-kserve
+  parameters:
+    model: hf://Qwen/Qwen2.5-0.5B-Instruct:7ae557604adf67be50417f59c2c2f167def9a775

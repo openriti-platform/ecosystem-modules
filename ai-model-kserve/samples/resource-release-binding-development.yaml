@@ -1,0 +1,19 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# One copy on CPU, so no GPU is needed. Only suits very small models.
+apiVersion: openriti.dev/v1alpha1
+kind: ResourceReleaseBinding
+metadata:
+  name: shop-llm-development
+  namespace: default
+spec:
+  owner:
+    projectName: shop
+    resourceName: shop-llm
+  environment: development
+  resourceTypeEnvironmentConfigs:
+    gpus: 0
+    cpu: "2"
+    memory: 6Gi
+    contextLength: 2048

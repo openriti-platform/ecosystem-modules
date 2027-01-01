@@ -1,0 +1,80 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# How KServe runs vLLM, and which version. Changing this restarts every model.
+# KServe's own runtime, `kserve-vllmserver`, is not used because it follows the
+# `latest` image tag.
+apiVersion: serving.kserve.io/v1alpha1
+kind: ClusterServingRuntime
+metadata:
+  name: openriti-vllm
+  labels:
+    app.kubernetes.io/name: ai-model-kserve
+    app.kubernetes.io/part-of: openriti
+  annotations:
+    # Makes KServe use `vllm/vllm-openai-cpu` for models without a GPU. A private
+    # registry needs both images.
+    serving.kserve.io/server-type: vllmserver
+spec:
+  supportedModelFormats:
+    - name: vLLM
+      version: "1"
+      autoSelect: false
+  containers:
+    - name: kserve-container
+      image: vllm/vllm-openai:v0.36.0
+      command: ["vllm", "serve"]
+      args:
+        - /mnt/models
+        - --port=8080
+      env:
+        - name: HOME
+          value: /tmp
+        - name: HF_HOME
+          value: /tmp
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: VLLM_NO_USAGE_STATS
+          value: "1"
+      ports:
+        - containerPort: 8080
+          protocol: TCP
+      securityContext:
+        allowPrivilegeEscalation: false
+        privileged: false
+        runAsNonRoot: true
+        runAsUser: 1000
+        capabilities:
+          drop: ["ALL"]
+        seccompProfile:
+          type: RuntimeDefault
+      # /v1/models would need the API key. Large models get an hour to load.
+      startupProbe:
+        httpGet:
+          path: /health
+          port: 8080
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 360
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: 8080
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 3
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: 8080
+        periodSeconds: 20
+        timeoutSeconds: 10
+        failureThreshold: 6
+      volumeMounts:
+        - name: shm
+          mountPath: /dev/shm
+  volumes:
+    # Counts towards the memory limit.
+    - name: shm
+      emptyDir:
+        medium: Memory

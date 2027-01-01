@@ -1,0 +1,42 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Separate from the Gateway of the `ai-gateway-agentgateway` module, which can have
+# an address outside the cluster.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: llm-gateway
+  namespace: openriti-data-plane
+  labels:
+    app.kubernetes.io/name: ai-model-kserve
+    app.kubernetes.io/part-of: openriti
+spec:
+  service:
+    spec:
+      type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: llm-gateway
+  namespace: openriti-data-plane
+  labels:
+    app.kubernetes.io/name: ai-model-kserve
+    app.kubernetes.io/part-of: openriti
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    labels:
+      openriti.dev/system-component: "true"
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: llm-gateway
+  listeners:
+    - name: llm
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: All

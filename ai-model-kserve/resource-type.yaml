@@ -1,0 +1,311 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# To choose which models developers can use, edit the `enum` under
+# `parameters.model`.
+#
+# Resource names use metadata.name, shortened to 48 characters so that KServe's
+# pod label, `isvc.<name>-predictor`, stays within 63.
+apiVersion: openriti.dev/v1alpha1
+kind: ClusterResourceType
+metadata:
+  name: llm-kserve
+  labels:
+    app.kubernetes.io/name: ai-model-kserve
+    app.kubernetes.io/part-of: openriti
+  annotations:
+    openriti.dev/description: >-
+      Language model that runs in your own cluster on KServe and vLLM, with an
+      OpenAI-compatible API and an API key.
+spec:
+  parameters:
+    openAPIV3Schema:
+      type: object
+      required: [model]
+      properties:
+        model:
+          type: string
+          description: The model to run. The platform team decides what is on this list.
+          # hf://<repository>:<commit>
+          enum:
+            - hf://Qwen/Qwen2.5-0.5B-Instruct:7ae557604adf67be50417f59c2c2f167def9a775
+            - hf://Qwen/Qwen2.5-7B-Instruct:a09a35458c702b33eeacc393d103063234e8bc28
+
+  environmentConfigs:
+    openAPIV3Schema:
+      type: object
+      properties:
+        replicas:
+          type: integer
+          description: Copies of the model. With one, updates take the model offline.
+          minimum: 1
+          default: 1
+        gpus:
+          type: integer
+          description: GPUs for each copy. 0 runs the model on CPU, for development only.
+          minimum: 0
+          default: 1
+        gpuResource:
+          type: string
+          description: >-
+            Name of the GPU resource on your nodes: nvidia.com/gpu, or one that
+            starts with nvidia.com/mig-. KServe runs the CPU image for any
+            other name.
+          pattern: "^nvidia\\.com/(gpu|mig-.+)$"
+          default: nvidia.com/gpu
+        cpu:
+          type: string
+          description: CPU request and limit for each copy.
+          default: "4"
+        memory:
+          type: string
+          description: Memory request and limit for each copy. This is not GPU memory.
+          default: 16Gi
+        contextLength:
+          type: integer
+          description: >-
+            Most tokens in one request, prompt and answer together. 0 uses the
+            model's own maximum.
+          minimum: 0
+          default: 0
+        cpuCacheGiB:
+          type: integer
+          description: >-
+            Memory vLLM sets aside for requests in progress, in GiB. Part of
+            `memory`. Only used when gpus is 0.
+          minimum: 1
+          default: 1
+        nodeSelector:
+          type: object
+          description: Labels a node must have to run the model.
+          additionalProperties:
+            type: string
+          default: {}
+        tolerations:
+          type: array
+          description: Tolerations for tainted nodes, which GPU nodes often are.
+          items:
+            type: object
+            properties:
+              key:
+                type: string
+              operator:
+                type: string
+              value:
+                type: string
+              effect:
+                type: string
+          default: []
+        requestsPerMinute:
+          type: integer
+          description: Most requests per minute, counted by each gateway pod. 0 means no limit.
+          minimum: 0
+          maximum: 1000000
+          default: 0
+
+  retainPolicy: Delete
+
+  outputs:
+    - name: baseURL
+      value: "http://llm-gateway.openriti-data-plane.svc.cluster.local/models/${metadata.namespace}/${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}/v1"
+    # For example Qwen/Qwen2.5-0.5B-Instruct
+    - name: model
+      value: "${parameters.model.split('://')[1].split(':')[0]}"
+    - name: apiKey
+      secretKeyRef:
+        name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-api-key"
+        key: apiKey
+
+  # Keep this order. OpenRiti stops at the first resource that fails to apply, so
+  # the model comes last and never runs without its protection.
+  resources:
+    # vLLM does not check the key on every path. /invocations runs the model
+    # without one, so only the gateway may connect.
+    - id: gateway-only
+      template:
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-gateway-only"
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          podSelector:
+            matchLabels:
+              serving.kserve.io/inferenceservice: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}"
+          policyTypes: [Ingress]
+          ingress:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: openriti-data-plane
+                  podSelector:
+                    matchLabels:
+                      gateway.networking.k8s.io/gateway-name: llm-gateway
+              ports:
+                - protocol: TCP
+                  port: 8080
+
+    - id: api-key-generator
+      template:
+        apiVersion: generators.external-secrets.io/v1alpha1
+        kind: Password
+        metadata:
+          name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-api-key"
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          length: 48
+          digits: 12
+          symbols: 0
+          noUpper: false
+          allowRepeat: true
+
+    - id: api-key
+      readyWhen: "${has(applied['api-key'].status.conditions) && applied['api-key'].status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')}"
+      template:
+        apiVersion: external-secrets.io/v1
+        kind: ExternalSecret
+        metadata:
+          name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-api-key"
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          # A refresh would replace the key.
+          refreshInterval: "0"
+          target:
+            name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-api-key"
+            creationPolicy: Owner
+            # The gateway accepts every value in this Secret as a key, so do not
+            # add others. It sends `Authorization` on to vLLM.
+            template:
+              type: Opaque
+              data:
+                apiKey: "{{ .password }}"
+                Authorization: "Bearer {{ .password }}"
+          dataFrom:
+            - sourceRef:
+                generatorRef:
+                  apiVersion: generators.external-secrets.io/v1alpha1
+                  kind: Password
+                  name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-api-key"
+
+    - id: access
+      readyWhen: "${has(applied.access.status.ancestors) && applied.access.status.ancestors.exists(a, a.conditions.exists(c, c.type == 'Accepted' && c.status == 'True') && a.conditions.exists(c, c.type == 'Attached' && c.status == 'True'))}"
+      template:
+        apiVersion: agentgateway.dev/v1alpha1
+        kind: AgentgatewayPolicy
+        metadata:
+          name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-llm"
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          targetRefs:
+            - group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-llm"
+          traffic:
+            apiKeyAuthentication:
+              mode: Strict
+              secretRef:
+                name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-api-key"
+            # OpenRiti does not enforce the schema's maximum. A number over 32
+            # bits stops agentgateway from reading every policy, not just this
+            # one.
+            rateLimit: |
+              ${environmentConfigs.requestsPerMinute > 0
+                ? {"local": [{"requests": math.least(environmentConfigs.requestsPerMinute, 1000000), "unit": "Minutes"}]}
+                : riti_omit()}
+          # The gateway removes the key after checking it, so add it again for
+          # vLLM. vLLM checks it too, in case this policy is ever missing.
+          backend:
+            auth:
+              secretRef:
+                name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-api-key"
+
+    - id: route
+      readyWhen: "${has(applied.route.status.parents) && applied.route.status.parents.exists(p, p.conditions.exists(c, c.type == 'Accepted' && c.status == 'True') && p.conditions.exists(c, c.type == 'ResolvedRefs' && c.status == 'True'))}"
+      template:
+        apiVersion: gateway.networking.k8s.io/v1
+        kind: HTTPRoute
+        metadata:
+          name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-llm"
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          parentRefs:
+            - name: llm-gateway
+              namespace: openriti-data-plane
+              sectionName: llm
+          rules:
+            - matches:
+                - path:
+                    type: PathPrefix
+                    value: "/models/${metadata.namespace}/${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}/v1"
+              filters:
+                - type: URLRewrite
+                  urlRewrite:
+                    path:
+                      type: ReplacePrefixMatch
+                      replacePrefixMatch: /v1
+              backendRefs:
+                - name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}-predictor"
+                  port: 80
+
+    - id: model
+      # Stays true while a loaded model restarts, on purpose. When a binding is
+      # not Ready, OpenRiti restarts the apps that use it without their
+      # variables, and an OpenAI SDK with no base URL calls api.openai.com.
+      readyWhen: "${has(applied.model.status.modelStatus.states.activeModelState) && applied.model.status.modelStatus.states.activeModelState == 'Loaded'}"
+      template:
+        apiVersion: serving.kserve.io/v1beta1
+        kind: InferenceService
+        metadata:
+          name: "${size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)}"
+          namespace: ${metadata.namespace}
+          labels: '${riti_merge(metadata.labels, {"networking.kserve.io/visibility": "cluster-local"})}'
+          annotations:
+            serving.kserve.io/deploymentMode: Standard
+            serving.kserve.io/autoscalerClass: none
+        spec:
+          predictor:
+            minReplicas: ${environmentConfigs.replicas}
+            maxReplicas: ${environmentConfigs.replicas}
+            # An update stops a pod before starting its replacement, because a
+            # spare GPU is rare.
+            deploymentStrategy: |
+              ${environmentConfigs.replicas > 1
+                ? {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}}
+                : {"type": "Recreate"}}
+            automountServiceAccountToken: false
+            nodeSelector: ${environmentConfigs.nodeSelector}
+            tolerations: ${environmentConfigs.tolerations}
+            model:
+              modelFormat:
+                name: vLLM
+              runtime: openriti-vllm
+              storageUri: ${parameters.model}
+              args: |
+                ${["--served-model-name=" + parameters.model.split("://")[1].split(":")[0]]
+                  + (environmentConfigs.contextLength > 0
+                    ? ["--max-model-len=" + string(environmentConfigs.contextLength)] : [])
+                  + (environmentConfigs.gpus > 1
+                    ? ["--tensor-parallel-size=" + string(environmentConfigs.gpus)] : [])}
+              env: |
+                ${[{"name": "VLLM_API_KEY", "valueFrom": {"secretKeyRef": {
+                      "name": (size(metadata.name) <= 48 ? metadata.name : riti_generate_name_limit(48, metadata.name)) + "-api-key",
+                      "key": "apiKey"}}}]
+                  + (environmentConfigs.gpus == 0
+                    ? [{"name": "VLLM_CPU_KVCACHE_SPACE", "value": string(environmentConfigs.cpuCacheGiB)}] : [])}
+              # Without a CPU limit, KServe sets one of 1 CPU.
+              resources: |
+                ${{
+                  "requests": riti_merge(
+                    {"cpu": environmentConfigs.cpu, "memory": environmentConfigs.memory},
+                    environmentConfigs.gpus > 0
+                      ? {environmentConfigs.gpuResource: string(environmentConfigs.gpus)} : {}),
+                  "limits": riti_merge(
+                    {"cpu": environmentConfigs.cpu, "memory": environmentConfigs.memory},
+                    environmentConfigs.gpus > 0
+                      ? {environmentConfigs.gpuResource: string(environmentConfigs.gpus)} : {})
+                }}

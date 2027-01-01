@@ -1,0 +1,19 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Values for the `kserve-resources` Helm chart.
+kserve:
+  storage:
+    # Limits for the container that downloads a model.
+    resources:
+      limits:
+        cpu: "2"
+        memory: 4Gi
+  controller:
+    deploymentMode: Standard
+    gateway:
+      disableIngressCreation: true
+      disableIstioVirtualHost: true
+      # The chart joins name and namespace with a dash. OpenRiti's long names
+      # then pass the 63 characters DNS allows, and KServe refuses the model.
+      domainTemplate: "{{ .Name }}.{{ .Namespace }}.{{ .IngressDomain }}"

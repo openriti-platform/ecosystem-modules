@@ -1,0 +1,20 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: openriti.dev/v1alpha1
+kind: Workload
+metadata:
+  name: shop-assistant
+  namespace: default
+spec:
+  owner:
+    projectName: shop
+    componentName: shop-assistant
+  container:
+    image: ghcr.io/example/shop-assistant:latest
+  dependencies:
+    resources:
+      - ref: shop-llm
+        envBindings:
+          baseURL: OPENAI_BASE_URL
+          apiKey: OPENAI_API_KEY
+          model: LLM_MODEL
