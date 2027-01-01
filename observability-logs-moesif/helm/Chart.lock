@@ -1,9 +1,9 @@
 dependencies:
 - name: opentelemetry-collector
   repository: https://open-telemetry.github.io/opentelemetry-helm-charts
-  version: 0.185.0
+  version: 0.185.2
 - name: fluent-bit
   repository: https://fluent.github.io/helm-charts
   version: 0.54.0
-digest: sha256:ee9a743ba4407c0738d69a92d3a522b25054ead41119a4e5cb8f36e58a43980e
-generated: "2026-12-18T09:39:40.767837658Z"
+digest: sha256:fb37171fd70ec2f0eb98b80d25e92e52d03be040215296dd76152c2e6388cc67
+generated: "2027-01-01T08:55:22.266233335Z"
